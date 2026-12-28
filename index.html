@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>JCB Bondoukou — Portail Officiel Synchronisé</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Playfair+Display:wght@600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./web/styles.css" />
+</head>
+<body>
+  <header class="app-header">
+    <div class="header-inner">
+      <div class="brand" id="brandHomeBtn" role="button" tabindex="0" aria-label="Accueil JCB Bondoukou">
+        <div class="logo-ring" id="headerLogoRing"></div>
+        <div class="brand-text">
+          <h1>JCB Bondoukou</h1>
+          <span>La jeunesse en maturité</span>
+        </div>
+      </div>
+
+      <nav class="desktop-nav" id="desktopNav" aria-label="Navigation principale">
+        <button class="nav-btn active" data-tab="home">Accueil</button>
+        <button class="nav-btn" data-tab="hub">Vie JCB</button>
+        <button class="nav-btn" data-tab="projects">Projets</button>
+        <button class="nav-btn" data-tab="dues">Cotisations</button>
+        <button class="nav-btn" data-tab="profile">Profil</button>
+        <button class="nav-btn hidden" id="desktopAdminBtn" data-tab="admin">Admin</button>
+      </nav>
+
+      <div class="header-actions">
+        <button class="btn btn-ghost-light" id="themeToggleBtn" aria-label="Basculer mode jour / nuit" title="Mode jour / nuit">🌙</button>
+        <button class="btn btn-gold" id="headerAuthBtn">Connexion</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container" id="mainView">
+    <div class="card">Chargement du portail JCB Bondoukou…</div>
+  </main>
+
+  <nav class="bottom-nav" id="bottomNav" aria-label="Navigation mobile">
+    <button class="active" data-tab="home"><span>🏠</span><span>Accueil</span></button>
+    <button data-tab="hub"><span>🏛️</span><span>Vie JCB</span></button>
+    <button data-tab="projects"><span>🚀</span><span>Projets</span></button>
+    <button data-tab="dues"><span>💳</span><span>Cotis.</span></button>
+    <button data-tab="profile"><span>👤</span><span>Profil</span></button>
+  </nav>
+
+  <div class="toast hidden" id="toast" role="status" aria-live="polite"></div>
+
+  <script type="module" src="./web/app.js"></script>
+</body>
+</html>

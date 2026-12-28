@@ -318,7 +318,11 @@ async function handleSignIn() {
     await signInWithPopup(auth, googleProvider);
     showToast("Connexion réussie.");
   } catch (e) {
-    showToast(e?.message || "Connexion annulée.");
+    if (e?.code === "auth/unauthorized-domain") {
+      showToast(`Domaine non autorisé (${window.location.hostname}). Ajoutez-le dans Firebase Authentication → Authorized domains.`);
+    } else {
+      showToast(e?.message || "Connexion annulée.");
+    }
   }
 }
 
