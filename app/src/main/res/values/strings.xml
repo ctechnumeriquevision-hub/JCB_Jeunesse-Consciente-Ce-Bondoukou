@@ -1,0 +1,25 @@
+<resources>
+    <string name="app_name">JCB Bondoukou</string>
+    <string name="jcb_full_name">Jeunesse Consciente de Bondoukou</string>
+    <string name="jcb_motto">La jeunesse en maturité</string>
+    <string name="jcb_location">Bondoukou • Région du Gontougo, Côte d\'Ivoire</string>
+    <string name="cd_jcb_emblem">Emblème officiel de la JCB</string>
+    <string name="cd_jcb_hero">Cour institutionnelle verdoyante à Bondoukou</string>
+    <string name="cd_jcb_community">Jeunes responsables de la JCB en réunion de travail</string>
+    <string name="cd_jcb_eco_project">Volontaires plantant des arbres pour le développement local</string>
+    <string name="cd_qr_code">Code QR de vérification de la carte membre JCB</string>
+    <string name="nav_home">Accueil</string>
+    <string name="nav_hub">Vie JCB</string>
+    <string name="nav_projects">Projets</string>
+    <string name="nav_dues">Cotisations</string>
+    <string name="nav_profile">Profil</string>
+    <string name="action_join_jcb">Rejoindre la JCB</string>
+    <string name="action_sign_in_google">Continuer avec Google</string>
+    <string name="action_sign_out">Se déconnecter</string>
+    <string name="action_submit">Soumettre</string>
+    <string name="action_cancel">Annuler</string>
+    <string name="action_close">Fermer</string>
+    <string name="action_retry">Réessayer</string>
+    <string name="dues_monthly_amount">200 FCFA / mois</string>
+    <string name="auth_privacy_note">Vos données restent strictement privées et protégées. Aucune affiliation politique n\'est affichée publiquement.</string>
+</resources>

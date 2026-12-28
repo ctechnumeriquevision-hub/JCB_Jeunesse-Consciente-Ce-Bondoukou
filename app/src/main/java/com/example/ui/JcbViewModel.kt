@@ -1,0 +1,373 @@
+package com.example.ui
+
+import android.util.Log
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.data.Activity
+import com.example.data.ActivityType
+import com.example.data.AppBranding
+import com.example.data.AuditLog
+import com.example.data.Contribution
+import com.example.data.ExecutiveMember
+import com.example.data.JcbDocument
+import com.example.data.JcbRepository
+import com.example.data.JcbRole
+import com.example.data.MemberProfile
+import com.example.data.MemberStatus
+import com.example.data.MembershipRequest
+import com.example.data.NewsCategory
+import com.example.data.NewsItem
+import com.example.data.NotificationItem
+import com.example.data.PaymentMethod
+import com.example.data.ProjectCategory
+import com.example.data.ProjectComment
+import com.example.data.ProjectInitiative
+import com.example.data.ProjectStatus
+import com.example.data.PublicStats
+import com.example.data.Section
+import com.example.data.UiState
+import com.example.data.userFriendlyFirestoreMessage
+import com.google.firebase.firestore.FirebaseFirestoreException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class JcbViewModel(
+    private val repository: JcbRepository,
+    val currentUserId: String
+) : ViewModel() {
+
+    private val _isAdmin = MutableStateFlow(false)
+    val isAdmin: StateFlow<Boolean> = _isAdmin.asStateFlow()
+
+    private val _adminChecked = MutableStateFlow(false)
+    val adminChecked: StateFlow<Boolean> = _adminChecked.asStateFlow()
+
+    private val _feedbackMessage = MutableStateFlow<String?>(null)
+    val feedbackMessage: StateFlow<String?> = _feedbackMessage.asStateFlow()
+
+    private val _isBusy = MutableStateFlow(false)
+    val isBusy: StateFlow<Boolean> = _isBusy.asStateFlow()
+
+    init {
+        viewModelScope.launch {
+            _isAdmin.value = repository.checkIsAdmin(currentUserId)
+            _adminChecked.value = true
+        }
+    }
+
+    fun clearFeedback() {
+        _feedbackMessage.value = null
+    }
+
+    private fun <T> Flow<T>.asUiState(tag: String): StateFlow<UiState<T>> =
+        this.map<T, UiState<T>> { UiState.Success(it) }
+            .catch { error ->
+                val firestoreError = generateSequence(error) { it.cause }
+                    .filterIsInstance<FirebaseFirestoreException>()
+                    .firstOrNull()
+                if (firestoreError == null && error is CancellationException) throw error
+                val root = firestoreError ?: error
+                Log.w(TAG, "Stream error [$tag]", root)
+                emit(UiState.Error(userFriendlyFirestoreMessage(root)))
+            }
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(5000L),
+                initialValue = UiState.Loading
+            )
+
+    val myProfile: StateFlow<UiState<MemberProfile?>> =
+        repository.observeMyProfile(currentUserId).asUiState("myProfile")
+
+    val myMembershipRequest: StateFlow<UiState<MembershipRequest?>> =
+        repository.observeMyMembershipRequest(currentUserId).asUiState("myMembershipRequest")
+
+    val publicStats: StateFlow<PublicStats?> =
+        repository.observePublicStats()
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null)
+
+    val branding: StateFlow<AppBranding?> =
+        repository.observeBranding()
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null)
+
+    val sections: StateFlow<UiState<List<Section>>> =
+        repository.observeSections().asUiState("sections")
+
+    val executiveBoard: StateFlow<UiState<List<ExecutiveMember>>> =
+        repository.observeExecutiveBoard().asUiState("executiveBoard")
+
+    val news: StateFlow<UiState<List<NewsItem>>> =
+        repository.observeNews().asUiState("news")
+
+    val activities: StateFlow<UiState<List<Activity>>> =
+        repository.observeActivities().asUiState("activities")
+
+    val contributions: StateFlow<UiState<List<Contribution>>> =
+        isAdmin.flatMapLatest { admin ->
+            repository.observeContributions(currentUserId, admin)
+        }.asUiState("contributions")
+
+    val projects: StateFlow<UiState<List<ProjectInitiative>>> =
+        isAdmin.flatMapLatest { admin ->
+            repository.observeProjects(currentUserId, admin)
+        }.asUiState("projects")
+
+    val documents: StateFlow<UiState<List<JcbDocument>>> =
+        isAdmin.flatMapLatest { admin ->
+            repository.observeDocuments(admin)
+        }.asUiState("documents")
+
+    val notifications: StateFlow<UiState<List<NotificationItem>>> =
+        isAdmin.flatMapLatest { admin ->
+            repository.observeNotifications(currentUserId, admin)
+        }.asUiState("notifications")
+
+    val readNotificationIds: StateFlow<Set<String>> =
+        repository.observeReadNotificationIds(currentUserId)
+            .catch { error ->
+                val fs = generateSequence(error) { it.cause }
+                    .filterIsInstance<FirebaseFirestoreException>()
+                    .firstOrNull()
+                if (fs == null && error is CancellationException) throw error
+                emit(emptySet())
+            }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptySet())
+
+    // Admin-only reactive streams
+    val allUsers: StateFlow<UiState<List<MemberProfile>>> =
+        isAdmin.flatMapLatest { admin ->
+            if (admin) repository.observeAllUsers() else flowOf(emptyList())
+        }.asUiState("allUsers")
+
+    val membershipRequests: StateFlow<UiState<List<MembershipRequest>>> =
+        isAdmin.flatMapLatest { admin ->
+            if (admin) repository.observeAllMembershipRequests() else flowOf(emptyList())
+        }.asUiState("membershipRequests")
+
+    val auditLogs: StateFlow<UiState<List<AuditLog>>> =
+        isAdmin.flatMapLatest { admin ->
+            if (admin) repository.observeAuditLogs() else flowOf(emptyList())
+        }.asUiState("auditLogs")
+
+    fun observeProjectComments(projectId: String): Flow<List<ProjectComment>> =
+        repository.observeProjectComments(projectId)
+            .catch { error ->
+                val fs = generateSequence(error) { it.cause }
+                    .filterIsInstance<FirebaseFirestoreException>()
+                    .firstOrNull()
+                if (fs == null && error is CancellationException) throw error
+                emit(emptyList())
+            }
+
+    private fun runMutation(successMessage: String, block: suspend () -> Result<Unit>) {
+        if (_isBusy.value) return
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                val res = block()
+                res.onSuccess {
+                    _feedbackMessage.value = successMessage
+                }.onFailure { err ->
+                    _feedbackMessage.value = userFriendlyFirestoreMessage(err)
+                }
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
+
+    fun submitApplication(
+        nom: String,
+        prenoms: String,
+        telephone: String,
+        commune: String,
+        sectionId: String,
+        consentAccepted: Boolean
+    ) = runMutation("Demande d'adhésion envoyée ! En attente de validation du Secrétariat Général.") {
+        repository.submitMembershipApplication(nom, prenoms, telephone, commune, sectionId, consentAccepted)
+    }
+
+    fun updateProfile(
+        nom: String,
+        prenoms: String,
+        telephone: String,
+        commune: String,
+        notificationsEnabled: Boolean
+    ) = runMutation("Profil mis à jour.") {
+        repository.updateMyProfileInfo(nom, prenoms, telephone, commune, notificationsEnabled)
+    }
+
+    fun reviewMembership(
+        targetUid: String,
+        approve: Boolean,
+        memberNumber: String?,
+        role: JcbRole,
+        note: String,
+        actorName: String
+    ) = runMutation(if (approve) "Adhésion validée et numéro attribué." else "Demande refusée.") {
+        repository.reviewMembershipRequest(targetUid, approve, memberNumber, role, note, actorName)
+    }
+
+    fun updateMemberRole(
+        targetUid: String,
+        status: MemberStatus,
+        role: JcbRole,
+        fonction: String?,
+        actorName: String
+    ) = runMutation("Statut et rôle mis à jour.") {
+        repository.updateMemberStatusAndRole(targetUid, status, role, fonction, actorName)
+    }
+
+    fun saveExecutiveMember(
+        docId: String?,
+        fullName: String,
+        position: String,
+        commission: String,
+        mandatePeriod: String,
+        bio: String,
+        orderIndex: Long,
+        actorName: String
+    ) = runMutation("Bureau exécutif mis à jour.") {
+        repository.saveExecutiveMember(docId, fullName, position, commission, mandatePeriod, bio, orderIndex, actorName)
+    }
+
+    fun publishNews(
+        title: String,
+        summary: String,
+        content: String,
+        category: NewsCategory,
+        authorName: String,
+        pinned: Boolean
+    ) = runMutation("Communication officielle publiée.") {
+        repository.publishNews(title, summary, content, category, authorName, pinned)
+    }
+
+    fun submitContribution(
+        memberName: String,
+        memberNumber: String?,
+        sectionId: String,
+        year: Long,
+        month: Long,
+        amountFcfa: Long,
+        method: PaymentMethod,
+        reference: String?
+    ) = runMutation("Versement enregistré (en attente de confirmation du trésorier).") {
+        repository.submitContribution(currentUserId, memberName, memberNumber, sectionId, year, month, amountFcfa, method, reference)
+    }
+
+    fun confirmContribution(contribution: Contribution, approve: Boolean, actorName: String) =
+        runMutation(if (approve) "Cotisation confirmée et reçu généré." else "Cotisation marquée comme refusée.") {
+            repository.confirmContribution(contribution, approve, actorName)
+        }
+
+    fun createActivity(
+        title: String,
+        description: String,
+        type: ActivityType,
+        dateLabel: String,
+        timeLabel: String,
+        location: String,
+        organizer: String,
+        actorName: String
+    ) = runMutation("Activité programmée.") {
+        repository.createActivity(title, description, type, dateLabel, timeLabel, location, organizer, actorName)
+    }
+
+    fun registerForActivity(activityId: String, memberName: String, memberNumber: String?) =
+        runMutation("Participation enregistrée.") {
+            repository.registerAttendance(activityId, memberName, memberNumber)
+        }
+
+    fun createProject(
+        authorName: String,
+        sectionId: String,
+        title: String,
+        description: String,
+        category: ProjectCategory,
+        locality: String,
+        objectives: String,
+        expectedResults: String,
+        needs: String,
+        submitImmediately: Boolean
+    ) = runMutation(if (submitImmediately) "Initiative soumise au Bureau Exécutif." else "Brouillon enregistré.") {
+        repository.createProject(authorName, sectionId, title, description, category, locality, objectives, expectedResults, needs, submitImmediately)
+    }
+
+    fun updateProjectLifecycle(
+        project: ProjectInitiative,
+        newStatus: ProjectStatus,
+        progressPercent: Long,
+        responsibleName: String?,
+        finalReport: String?,
+        actorName: String
+    ) = runMutation("Projet mis à jour (${newStatus.label}).") {
+        repository.updateProjectLifecycle(project, newStatus, progressPercent, responsibleName, finalReport, actorName)
+    }
+
+    fun addProjectComment(projectId: String, authorName: String, text: String) {
+        viewModelScope.launch {
+            val res = repository.addProjectComment(projectId, authorName, text)
+            res.onFailure { _feedbackMessage.value = userFriendlyFirestoreMessage(it) }
+        }
+    }
+
+    fun markNotificationRead(notifId: String) {
+        viewModelScope.launch {
+            repository.markNotificationRead(notifId)
+        }
+    }
+
+    fun seedReferenceData(actorName: String) =
+        runMutation("Données de référence JCB initialisées dans Firestore.") {
+            repository.seedReferenceData(actorName)
+        }
+
+    fun updateBrandingLogo(logoDataUrl: String, actorName: String) =
+        runMutation("Logo JCB mis à jour en temps réel dans toute l'application !") {
+            repository.updateBranding(
+                logoDataUrl = logoDataUrl,
+                keepExistingLogo = false,
+                webPortalUrl = null,
+                keepExistingWebUrl = true,
+                actorName = actorName
+            )
+        }
+
+    fun resetBrandingLogo(actorName: String) =
+        runMutation("Emblème JCB officiel restauré.") {
+            repository.updateBranding(
+                logoDataUrl = null,
+                keepExistingLogo = false,
+                webPortalUrl = null,
+                keepExistingWebUrl = true,
+                actorName = actorName
+            )
+        }
+
+    fun updateWebPortalUrl(webPortalUrl: String?, actorName: String) =
+        runMutation("URL de l'espace web enregistrée.") {
+            repository.updateBranding(
+                logoDataUrl = null,
+                keepExistingLogo = true,
+                webPortalUrl = webPortalUrl,
+                keepExistingWebUrl = false,
+                actorName = actorName
+            )
+        }
+
+    private companion object {
+        const val TAG = "JcbViewModel"
+    }
+}

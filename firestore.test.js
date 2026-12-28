@@ -1,0 +1,397 @@
+const {
+  initializeTestEnvironment,
+  assertFails,
+  assertSucceeds,
+} = require("@firebase/rules-unit-testing");
+const { test, before, after, beforeEach } = require("node:test");
+const fs = require("node:fs");
+
+let testEnv;
+const PROJECT_ID = process.env.GCP_PROJECT || "demo-no-project";
+const ADMIN_EMAIL = "ctechnumeriquevision@gmail.com";
+const ADMIN_UID = "admin_001";
+const ALICE_UID = "alice_123";
+const BOB_UID = "bob_456";
+
+const [emulatorHost, emulatorPortStr] = (process.env.FIRESTORE_EMULATOR_HOST || "127.0.0.1:8085").split(":");
+const emulatorPort = parseInt(emulatorPortStr, 10);
+
+function pastDate(ms = 5000) {
+  return new Date(Date.now() - ms);
+}
+
+before(async () => {
+  const rules = fs.readFileSync("./firestore.rules", "utf8");
+  testEnv = await initializeTestEnvironment({
+    projectId: PROJECT_ID,
+    firestore: {
+      rules,
+      host: emulatorHost,
+      port: emulatorPort,
+    },
+  });
+});
+
+after(async () => {
+  if (testEnv) {
+    await testEnv.cleanup();
+  }
+});
+
+beforeEach(async () => {
+  if (testEnv) {
+    await testEnv.clearFirestore();
+  }
+});
+
+test("Unauthenticated users cannot read private collections or write anything", async () => {
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  await assertFails(unauthDb.collection("users").doc(ALICE_UID).get());
+  await assertFails(unauthDb.collection("news").get());
+  await assertFails(unauthDb.collection("contributions").get());
+  await assertFails(unauthDb.collection("projects").get());
+  await assertFails(unauthDb.collection("documents").get());
+});
+
+test("Member onboarding enforces PENDING status and MEMBER role; blocks self-escalation", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const ts = pastDate();
+
+  // Valid member self-registration payload
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      nom: "Kouadio",
+      prenoms: "Awa",
+      telephone: "+2250700000001",
+      commune: "Bondoukou",
+      sectionId: "sec_centre",
+      role: "MEMBER",
+      status: "PENDING",
+      consentAccepted: true,
+      notificationsEnabled: true,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Valid owner partial update (allowed fields only)
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      telephone: "+2250700000009",
+      updatedAt: pastDate(1000),
+    })
+  );
+
+  // Owner cannot self-promote role or self-activate status
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      role: "SUPER_ADMIN",
+      updatedAt: pastDate(1000),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      status: "ACTIVE",
+      updatedAt: pastDate(1000),
+    })
+  );
+
+  // New user cannot create profile directly as ADMIN
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  await assertFails(
+    bobDb.collection("users").doc(BOB_UID).set({
+      userId: BOB_UID,
+      nom: "Yao",
+      prenoms: "Kofi",
+      telephone: "+2250700000002",
+      commune: "Tanda",
+      sectionId: "sec_tanda",
+      role: "SECRETARY_GENERAL",
+      status: "ACTIVE",
+      consentAccepted: true,
+      notificationsEnabled: true,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Bob cannot read Alice's PII profile
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).get());
+  await assertFails(bobDb.collection("users").get());
+});
+
+test("Contributions: members can only submit PENDING; only admin confirms; cross-user blocked", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID, {
+    email: ADMIN_EMAIL,
+    email_verified: true,
+  }).firestore();
+  const unverifiedAdminDb = testEnv.authenticatedContext("fake_admin", {
+    email: ADMIN_EMAIL,
+    email_verified: false,
+  }).firestore();
+  const ts = pastDate();
+
+  const contribId = `${ALICE_UID}_2026_12`;
+
+  // Member tries to self-confirm -> DENIED
+  await assertFails(
+    aliceDb.collection("contributions").doc(contribId).set({
+      userId: ALICE_UID,
+      memberName: "Awa Kouadio",
+      sectionId: "sec_centre",
+      year: 2026,
+      month: 12,
+      amountFcfa: 200,
+      paymentMethod: "ORANGE_MONEY",
+      paymentReference: "OM-12345",
+      status: "CONFIRMED",
+      paidDateLabel: "26/12/2026",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Member submits PENDING -> ALLOWED
+  await assertSucceeds(
+    aliceDb.collection("contributions").doc(contribId).set({
+      userId: ALICE_UID,
+      memberName: "Awa Kouadio",
+      sectionId: "sec_centre",
+      year: 2026,
+      month: 12,
+      amountFcfa: 200,
+      paymentMethod: "ORANGE_MONEY",
+      paymentReference: "OM-12345",
+      status: "PENDING",
+      paidDateLabel: "26/12/2026",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Aligned member query succeeds; unfiltered list fails
+  await assertSucceeds(
+    aliceDb.collection("contributions").where("userId", "==", ALICE_UID).get()
+  );
+  await assertFails(aliceDb.collection("contributions").get());
+
+  // Cross-user read denied
+  await assertFails(bobDb.collection("contributions").doc(contribId).get());
+
+  // Spoofed unverified admin email denied
+  await assertFails(
+    unverifiedAdminDb.collection("contributions").doc(contribId).update({
+      status: "CONFIRMED",
+      receiptCode: "REC-FAKE",
+      updatedAt: pastDate(1000),
+    })
+  );
+
+  // Verified admin confirms -> ALLOWED
+  await assertSucceeds(
+    adminDb.collection("contributions").doc(contribId).update({
+      status: "CONFIRMED",
+      confirmedBy: "Trésorier JCB",
+      receiptCode: "JCB-REC-2026-01",
+      updatedAt: pastDate(1000),
+    })
+  );
+});
+
+test("Projects: aligned public queries succeed; drafts isolated; no self-approval", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID, {
+    email: ADMIN_EMAIL,
+    email_verified: true,
+  }).firestore();
+  const ts = pastDate();
+
+  // Alice creates a draft
+  await assertSucceeds(
+    aliceDb.collection("projects").doc("proj_draft").set({
+      authorId: ALICE_UID,
+      authorName: "Awa Kouadio",
+      sectionId: "sec_centre",
+      title: "Bibliothèque de quartier",
+      description: "Création d'un espace de lecture pour les jeunes de Bondoukou.",
+      category: "EDUCATION",
+      locality: "Bondoukou Centre",
+      objectives: "Favoriser la lecture",
+      expectedResults: "300 livres disponibles",
+      needs: "Étagères et livres",
+      status: "BROUILLON",
+      progressPercent: 0,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Alice cannot self-approve
+  await assertFails(
+    aliceDb.collection("projects").doc("proj_draft").update({
+      status: "APPROUVE",
+      updatedAt: pastDate(1000),
+    })
+  );
+
+  // Bob cannot read Alice's draft
+  await assertFails(bobDb.collection("projects").doc("proj_draft").get());
+
+  // Unfiltered query denied for member
+  await assertFails(bobDb.collection("projects").get());
+
+  // Admin approves project -> Bob can now query approved projects
+  await assertSucceeds(
+    adminDb.collection("projects").doc("proj_draft").update({
+      status: "APPROUVE",
+      progressPercent: 15,
+      updatedAt: pastDate(1000),
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("projects").where("status", "in", ["APPROUVE", "EN_COURS", "TERMINE"]).get()
+  );
+});
+
+test("Documents confidentiality and immutable audit_logs", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID, {
+    email: ADMIN_EMAIL,
+    email_verified: true,
+  }).firestore();
+  const ts = pastDate();
+
+  await assertSucceeds(
+    adminDb.collection("documents").doc("doc_pub").set({
+      title: "Statuts officiels JCB",
+      category: "STATUTS",
+      version: "v2.0",
+      dateLabel: "2026",
+      summary: "Textes fondateurs de la JCB.",
+      accessLevel: "PUBLIC_MEMBER",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("documents").doc("doc_conf").set({
+      title: "PV Réunion Bureau",
+      category: "COMPTE_RENDU",
+      version: "v1.0",
+      dateLabel: "Déc 2026",
+      summary: "Délibérations confidentielles.",
+      accessLevel: "CONFIDENTIAL_BOARD",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  await assertSucceeds(
+    aliceDb.collection("documents").where("accessLevel", "==", "PUBLIC_MEMBER").get()
+  );
+  await assertFails(aliceDb.collection("documents").doc("doc_conf").get());
+
+  // Audit logs immutable even for admin
+  await assertSucceeds(
+    adminDb.collection("audit_logs").doc("log_1").set({
+      actorId: ADMIN_UID,
+      actorName: "Admin JCB",
+      action: "VALIDATE_MEMBER",
+      targetType: "users",
+      targetId: ALICE_UID,
+      details: "Adhésion approuvée.",
+      createdAt: ts,
+    })
+  );
+  await assertFails(aliceDb.collection("audit_logs").get());
+  await assertFails(adminDb.collection("audit_logs").doc("log_1").update({ details: "Tampered" }));
+  await assertFails(adminDb.collection("audit_logs").doc("log_1").delete());
+});
+
+test("Public stats summary: unauth get allowed, list denied, only verified admin writes", async () => {
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID, {
+    email: ADMIN_EMAIL,
+    email_verified: true,
+  }).firestore();
+  const ts = pastDate();
+
+  // Admin writes valid aggregate summary
+  await assertSucceeds(
+    adminDb.collection("public_stats").doc("summary").set({
+      sectionsCount: 6,
+      projectsCount: 3,
+      activitiesCount: 2,
+      newsCount: 4,
+      activeMembersCount: 12,
+      updatedAt: ts,
+    })
+  );
+
+  // Unauthenticated get on summary succeeds; list & arbitrary doc denied
+  await assertSucceeds(unauthDb.collection("public_stats").doc("summary").get());
+  await assertFails(unauthDb.collection("public_stats").get());
+  await assertFails(unauthDb.collection("public_stats").doc("other").get());
+
+  // Non-admin write denied; delete denied even for admin
+  await assertFails(
+    aliceDb.collection("public_stats").doc("summary").update({
+      projectsCount: 999,
+      updatedAt: pastDate(1000),
+    })
+  );
+  await assertFails(adminDb.collection("public_stats").doc("summary").delete());
+});
+
+test("Public branding config: unauth get allowed, list/non-admin write denied, validates URL", async () => {
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID, {
+    email: ADMIN_EMAIL,
+    email_verified: true,
+  }).firestore();
+  const ts = pastDate();
+
+  // Valid admin branding write with PNG data URL
+  await assertSucceeds(
+    adminDb.collection("public_config").doc("branding").set({
+      logoDataUrl: "data:image/png;base64,iVBORw0KGgo=",
+      logoVersion: 1,
+      webPortalUrl: "https://jcb-bondoukou.web.app",
+      updatedBy: "Admin JCB",
+      updatedAt: ts,
+    })
+  );
+
+  // Unauthenticated get on branding succeeds; list & other doc denied
+  await assertSucceeds(unauthDb.collection("public_config").doc("branding").get());
+  await assertFails(unauthDb.collection("public_config").get());
+  await assertFails(unauthDb.collection("public_config").doc("secrets").get());
+
+  // Non-admin write denied
+  await assertFails(
+    aliceDb.collection("public_config").doc("branding").update({
+      logoVersion: 2,
+      updatedAt: pastDate(1000),
+    })
+  );
+
+  // Invalid URL scheme denied even for admin
+  await assertFails(
+    adminDb.collection("public_config").doc("branding").set({
+      logoDataUrl: "javascript:alert(1)",
+      logoVersion: 2,
+      updatedAt: pastDate(1000),
+    })
+  );
+
+  // Delete denied even for admin
+  await assertFails(adminDb.collection("public_config").doc("branding").delete());
+});
+
+

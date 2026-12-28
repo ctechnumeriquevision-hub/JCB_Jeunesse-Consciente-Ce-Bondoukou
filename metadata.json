@@ -1,0 +1,6 @@
+{
+  "name": "JCB Bondoukou",
+  "description": "Plateforme institutionnelle de la Jeunesse Consciente de Bondoukou : présentation, adhésions, bureau exécutif, sections, actualités, cotisations (200 FCFA), activités, projets et documents.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

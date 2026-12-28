@@ -1,0 +1,1048 @@
+import { initializeApp } from "https://www.gstatic.com/firebasejs/11.1.0/firebase-app.js";
+import {
+  getAuth,
+  GoogleAuthProvider,
+  signInWithPopup,
+  signOut,
+  onAuthStateChanged,
+} from "https://www.gstatic.com/firebasejs/11.1.0/firebase-auth.js";
+import {
+  getFirestore,
+  collection,
+  doc,
+  getDoc,
+  getDocs,
+  setDoc,
+  updateDoc,
+  addDoc,
+  query,
+  where,
+  onSnapshot,
+  serverTimestamp,
+  writeBatch,
+} from "https://www.gstatic.com/firebasejs/11.1.0/firebase-firestore.js";
+
+// Exact same Firebase project & named Firestore database as the Android application
+const FIREBASE_CONFIG = {
+  apiKey: "AIzaSyBuuxG2fgjsPteEAoKBxNjyhW4Ftwa4c7Y",
+  authDomain: "gen-lang-client-0832174179.firebaseapp.com",
+  projectId: "gen-lang-client-0832174179",
+  storageBucket: "gen-lang-client-0832174179.firebasestorage.app",
+  messagingSenderId: "819568073833",
+};
+const DATABASE_ID = "ai-studio-android-jcbbondo-56ced4c3-d3fa-48c0-bc26-5a88843e9a8f";
+const ADMIN_EMAIL = "ctechnumeriquevision@gmail.com";
+
+const MONTHS_FR = [
+  "Janvier", "Février", "Mars", "Avril", "Mai", "Juin",
+  "Juillet", "Août", "Septembre", "Octobre", "Novembre", "Décembre",
+];
+
+const PROJECT_CATEGORIES = [
+  ["EDUCATION", "Éducation & formation"],
+  ["ENVIRONNEMENT", "Environnement & assainissement"],
+  ["ENTREPRENEURIAT", "Entrepreneuriat"],
+  ["AGRICULTURE", "Agriculture"],
+  ["CULTURE_SPORT", "Culture & sport"],
+  ["NUMERIQUE", "Innovation numérique"],
+  ["COMMUNAUTAIRE", "Développement communautaire"],
+];
+
+const PROJECT_STATUSES = [
+  ["BROUILLON", "Brouillon"],
+  ["SOUMIS", "Soumis"],
+  ["EN_EXAMEN", "En examen"],
+  ["APPROUVE", "Approuvé"],
+  ["EN_COURS", "En cours"],
+  ["TERMINE", "Terminé"],
+  ["REJETE", "Refusé"],
+];
+
+const app = initializeApp(FIREBASE_CONFIG);
+const auth = getAuth(app);
+const db = getFirestore(app, DATABASE_ID);
+const googleProvider = new GoogleAuthProvider();
+
+// State
+const state = {
+  tab: "home",
+  hubSub: "news",
+  adminSub: "overview",
+  projectCategory: "",
+  user: null,
+  isAdmin: false,
+  profile: null,
+  branding: null,
+  publicStats: null,
+  sections: [],
+  board: [],
+  news: [],
+  activities: [],
+  documents: [],
+  projects: [],
+  contributions: [],
+  notifications: [],
+  readNotifIds: new Set(),
+  allUsers: [],
+  requests: [],
+  auditLogs: [],
+  pendingLogoDataUrl: null,
+  selectedProjectId: null,
+  projectComments: [],
+  privateUnsubs: [],
+  commentUnsub: null,
+  lastLogoKey: null,
+};
+
+// Helpers
+function esc(v) {
+  return String(v ?? "")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
+}
+
+function isSafeLogoUrl(url) {
+  if (!url || typeof url !== "string") return false;
+  return (
+    /^data:image\/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/.test(url) ||
+    url.startsWith("https://")
+  );
+}
+
+function defaultEmblemSvg() {
+  return `<svg viewBox="0 0 120 120" xmlns="http://www.w3.org/2000/svg" aria-label="Emblème JCB">
+    <circle cx="60" cy="60" r="58" fill="#0D5736"/>
+    <circle cx="60" cy="60" r="50" fill="none" stroke="#D9A419" stroke-width="4"/>
+    <path d="M60 26 C44 46, 36 62, 60 88 C84 62, 76 46, 60 26 Z" fill="#FFFFFF" opacity="0.92"/>
+    <path d="M60 36 L60 80" stroke="#0D5736" stroke-width="4" stroke-linecap="round"/>
+    <circle cx="60" cy="30" r="6" fill="#D9A419"/>
+    <text x="60" y="103" font-size="13" font-weight="700" text-anchor="middle" fill="#D9A419" font-family="sans-serif">JCB</text>
+  </svg>`;
+}
+
+function renderLogoInto(container, overrideUrl = null, animate = false) {
+  if (!container) return;
+  const raw = overrideUrl !== null ? overrideUrl : state.branding?.logoDataUrl;
+  const url = isSafeLogoUrl(raw) ? raw : "";
+  const animClass = animate ? "logo-animate" : "";
+  container.innerHTML = url
+    ? `<img src="${esc(url)}" alt="Logo JCB Bondoukou" class="${animClass}" />`
+    : `<div class="${animClass}" style="width:100%;height:100%">${defaultEmblemSvg()}</div>`;
+}
+
+function showToast(msg) {
+  const el = document.getElementById("toast");
+  el.textContent = msg;
+  el.classList.remove("hidden");
+  clearTimeout(showToast._t);
+  showToast._t = setTimeout(() => el.classList.add("hidden"), 3400);
+}
+
+// Theme toggle
+const savedTheme = localStorage.getItem("jcb_theme") ||
+  (window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+document.documentElement.setAttribute("data-theme", savedTheme);
+
+function updateThemeButton() {
+  const dark = document.documentElement.getAttribute("data-theme") === "dark";
+  document.getElementById("themeToggleBtn").textContent = dark ? "☀️" : "🌙";
+}
+updateThemeButton();
+
+document.getElementById("themeToggleBtn").addEventListener("click", () => {
+  const next = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark";
+  document.documentElement.setAttribute("data-theme", next);
+  localStorage.setItem("jcb_theme", next);
+  updateThemeButton();
+});
+
+// Public live listeners (safe unauthenticated single-doc reads)
+onSnapshot(doc(db, "public_config", "branding"), (snap) => {
+  state.branding = snap.exists() ? snap.data() : null;
+  const key = `${state.branding?.logoVersion ?? 0}:${(state.branding?.logoDataUrl ?? "").slice(0, 32)}`;
+  const changed = state.lastLogoKey !== null && state.lastLogoKey !== key;
+  state.lastLogoKey = key;
+  renderLogoInto(document.getElementById("headerLogoRing"), null, changed);
+  if (state.tab === "admin" || state.tab === "profile" || state.tab === "home") render();
+}, () => {});
+
+onSnapshot(doc(db, "public_stats", "summary"), (snap) => {
+  state.publicStats = snap.exists() ? snap.data() : null;
+  if (state.tab === "home") render();
+}, () => {});
+
+function clearPrivateListeners() {
+  state.privateUnsubs.forEach((u) => u());
+  state.privateUnsubs = [];
+  if (state.commentUnsub) {
+    state.commentUnsub();
+    state.commentUnsub = null;
+  }
+}
+
+async function checkIsAdmin(user) {
+  if (!user) return false;
+  if (user.email === ADMIN_EMAIL && user.emailVerified) return true;
+  try {
+    const s = await getDoc(doc(db, "admins", user.uid));
+    return s.exists();
+  } catch {
+    return false;
+  }
+}
+
+function attachPrivateListeners(user, isAdmin) {
+  clearPrivateListeners();
+  const track = (u) => state.privateUnsubs.push(u);
+
+  track(onSnapshot(doc(db, "users", user.uid), (s) => {
+    state.profile = s.exists() ? { id: s.id, ...s.data() } : null;
+    render();
+  }));
+  track(onSnapshot(collection(db, "sections"), (s) => {
+    state.sections = s.docs.map((d) => ({ id: d.id, ...d.data() }));
+    render();
+  }));
+  track(onSnapshot(collection(db, "executive_board"), (s) => {
+    state.board = s.docs.map((d) => ({ id: d.id, ...d.data() })).sort((a, b) => (a.orderIndex ?? 0) - (b.orderIndex ?? 0));
+    render();
+  }));
+  track(onSnapshot(collection(db, "news"), (s) => {
+    state.news = s.docs.map((d) => ({ id: d.id, ...d.data() }));
+    render();
+  }));
+  track(onSnapshot(collection(db, "activities"), (s) => {
+    state.activities = s.docs.map((d) => ({ id: d.id, ...d.data() }));
+    render();
+  }));
+
+  const docsQ = isAdmin
+    ? collection(db, "documents")
+    : query(collection(db, "documents"), where("accessLevel", "==", "PUBLIC_MEMBER"));
+  track(onSnapshot(docsQ, (s) => {
+    state.documents = s.docs.map((d) => ({ id: d.id, ...d.data() }));
+    render();
+  }));
+
+  const contribsQ = isAdmin
+    ? collection(db, "contributions")
+    : query(collection(db, "contributions"), where("userId", "==", user.uid));
+  track(onSnapshot(contribsQ, (s) => {
+    state.contributions = s.docs.map((d) => ({ id: d.id, ...d.data() }));
+    render();
+  }));
+
+  if (isAdmin) {
+    track(onSnapshot(collection(db, "projects"), (s) => {
+      state.projects = s.docs.map((d) => ({ id: d.id, ...d.data() }));
+      render();
+    }));
+    track(onSnapshot(collection(db, "users"), (s) => {
+      state.allUsers = s.docs.map((d) => ({ id: d.id, ...d.data() }));
+      render();
+    }));
+    track(onSnapshot(collection(db, "membership_requests"), (s) => {
+      state.requests = s.docs.map((d) => ({ id: d.id, ...d.data() }));
+      render();
+    }));
+    track(onSnapshot(collection(db, "audit_logs"), (s) => {
+      state.auditLogs = s.docs.map((d) => ({ id: d.id, ...d.data() }));
+      render();
+    }));
+    track(onSnapshot(collection(db, "notifications"), (s) => {
+      state.notifications = s.docs.map((d) => ({ id: d.id, ...d.data() }));
+      render();
+    }));
+  } else {
+    let own = [], pub = [];
+    const mergeProjects = () => {
+      const m = new Map();
+      [...own, ...pub].forEach((p) => m.set(p.id, p));
+      state.projects = Array.from(m.values());
+      render();
+    };
+    track(onSnapshot(query(collection(db, "projects"), where("authorId", "==", user.uid)), (s) => {
+      own = s.docs.map((d) => ({ id: d.id, ...d.data() }));
+      mergeProjects();
+    }));
+    track(onSnapshot(query(collection(db, "projects"), where("status", "in", ["APPROUVE", "EN_COURS", "TERMINE"])), (s) => {
+      pub = s.docs.map((d) => ({ id: d.id, ...d.data() }));
+      mergeProjects();
+    }));
+    track(onSnapshot(query(collection(db, "notifications"), where("targetUserId", "in", ["ALL", user.uid])), (s) => {
+      state.notifications = s.docs.map((d) => ({ id: d.id, ...d.data() }));
+      render();
+    }));
+  }
+
+  track(onSnapshot(collection(db, "users", user.uid, "read_notifications"), (s) => {
+    state.readNotifIds = new Set(s.docs.map((d) => d.id));
+    render();
+  }));
+}
+
+onAuthStateChanged(auth, async (user) => {
+  state.user = user;
+  document.getElementById("headerAuthBtn").textContent = user ? "Déconnexion" : "Connexion";
+  if (user) {
+    state.isAdmin = await checkIsAdmin(user);
+    document.getElementById("desktopAdminBtn").classList.toggle("hidden", !state.isAdmin);
+    attachPrivateListeners(user, state.isAdmin);
+  } else {
+    state.isAdmin = false;
+    state.profile = null;
+    state.sections = [];
+    state.board = [];
+    state.news = [];
+    state.activities = [];
+    state.documents = [];
+    state.projects = [];
+    state.contributions = [];
+    state.notifications = [];
+    state.allUsers = [];
+    state.requests = [];
+    state.auditLogs = [];
+    document.getElementById("desktopAdminBtn").classList.add("hidden");
+    clearPrivateListeners();
+    if (state.tab === "admin") state.tab = "home";
+  }
+  renderLogoInto(document.getElementById("headerLogoRing"), null, false);
+  render();
+});
+
+async function handleSignIn() {
+  try {
+    await signInWithPopup(auth, googleProvider);
+    showToast("Connexion réussie.");
+  } catch (e) {
+    showToast(e?.message || "Connexion annulée.");
+  }
+}
+
+document.getElementById("headerAuthBtn").addEventListener("click", async () => {
+  if (state.user) {
+    await signOut(auth);
+    showToast("Vous êtes déconnecté.");
+  } else {
+    await handleSignIn();
+  }
+});
+
+document.getElementById("brandHomeBtn").addEventListener("click", () => setTab("home"));
+document.querySelectorAll("[data-tab]").forEach((btn) => {
+  btn.addEventListener("click", () => setTab(btn.dataset.tab));
+});
+
+function setTab(tab) {
+  state.tab = tab;
+  document.querySelectorAll("[data-tab]").forEach((b) => {
+    b.classList.toggle("active", b.dataset.tab === tab);
+  });
+  render();
+}
+
+async function syncPublicStats() {
+  if (!state.isAdmin) return;
+  try {
+    const [sec, proj, act, nws, usr] = await Promise.all([
+      getDocs(collection(db, "sections")),
+      getDocs(collection(db, "projects")),
+      getDocs(collection(db, "activities")),
+      getDocs(collection(db, "news")),
+      getDocs(collection(db, "users")),
+    ]);
+    await setDoc(doc(db, "public_stats", "summary"), {
+      sectionsCount: sec.size,
+      projectsCount: proj.size,
+      activitiesCount: act.size,
+      newsCount: nws.size,
+      activeMembersCount: usr.docs.filter((d) => d.data().status === "ACTIVE").length,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (e) {
+    console.warn("Stats sync skipped", e);
+  }
+}
+
+async function compressImageFile(file) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error("Impossible de lire le fichier."));
+    reader.onload = () => {
+      img.onload = () => {
+        const maxDim = 256;
+        const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+        const w = Math.max(1, Math.round(img.width * scale));
+        const h = Math.max(1, Math.round(img.height * scale));
+        const canvas = document.createElement("canvas");
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext("2d");
+        ctx.drawImage(img, 0, 0, w, h);
+        const pngUrl = canvas.toDataURL("image/png");
+        if (pngUrl.length <= 280000) return resolve(pngUrl);
+        const jpgUrl = canvas.toDataURL("image/jpeg", 0.82);
+        if (jpgUrl.length <= 280000) return resolve(jpgUrl);
+        reject(new Error("Image trop volumineuse. Choisissez un logo plus simple."));
+      };
+      img.onerror = () => reject(new Error("Format d'image non supporté."));
+      img.src = reader.result;
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+function liveCounter(kind) {
+  if (state.user) {
+    if (kind === "sections") return state.sections.length;
+    if (kind === "projects") return state.projects.length;
+    if (kind === "activities") return state.activities.length;
+    if (kind === "news") return state.news.length;
+  }
+  const s = state.publicStats;
+  if (!s) return "—";
+  if (kind === "sections") return s.sectionsCount ?? "—";
+  if (kind === "projects") return s.projectsCount ?? "—";
+  if (kind === "activities") return s.activitiesCount ?? "—";
+  if (kind === "news") return s.newsCount ?? "—";
+  return "—";
+}
+
+function renderHome() {
+  const actor = state.profile ? `${state.profile.prenoms} ${state.profile.nom}`.trim() : state.user?.displayName;
+  return `
+    <section class="hero">
+      <div class="eyebrow">Jeunesse Consciente de Bondoukou</div>
+      <h2>La jeunesse en maturité</h2>
+      <p>
+        ${actor
+          ? `Bienvenue, <strong>${esc(actor)}</strong>. Retrouvez vos actualités officielles, vos cotisations, vos projets collaboratifs et votre carte numérique synchronisés en temps réel.`
+          : `Plateforme officielle d'organisation, de collaboration et de suivi des initiatives de la jeunesse de Bondoukou et du Gontougo.`}
+      </p>
+      <div class="hero-actions">
+        ${state.user
+          ? `<button class="btn btn-gold" data-go="profile">Ma carte membre</button>`
+          : `<button class="btn btn-gold" id="heroJoinBtn">Rejoindre la JCB</button>`}
+        <button class="btn btn-ghost-light" data-go="hub">Actualités & Bureau</button>
+        <button class="btn btn-ghost-light" data-go="projects">Initiatives</button>
+      </div>
+    </section>
+
+    <section class="stack">
+      <div class="live-header"><span class="live-dot"></span> Chiffres en temps réel (Cloud Firestore)</div>
+      <div class="grid grid-4">
+        <div class="kpi"><div class="val">${esc(liveCounter("sections"))}</div><div class="lbl">Sections actives</div></div>
+        <div class="kpi"><div class="val">${esc(liveCounter("projects"))}</div><div class="lbl">Projets suivis</div></div>
+        <div class="kpi"><div class="val">${esc(liveCounter("activities"))}</div><div class="lbl">Activités</div></div>
+        <div class="kpi"><div class="val">${esc(liveCounter("news"))}</div><div class="lbl">Publications</div></div>
+      </div>
+    </section>
+
+    <section class="grid grid-2">
+      <div class="card stack">
+        <span class="eyebrow">Organisation</span>
+        <h3>Vision & Mission</h3>
+        <p class="muted">Rassembler, former et responsabiliser la jeunesse de Bondoukou autour de projets durables, transparents et solidaires, dans le respect des statuts de la JCB.</p>
+      </div>
+      <div class="card stack">
+        <span class="eyebrow">Cotisation statutaire</span>
+        <h3>200 FCFA / mois</h3>
+        <p class="muted">Chaque versement est enregistré au statut « En attente » puis vérifié manuellement par la Trésorerie Générale avant génération du reçu officiel.</p>
+        <button class="btn btn-primary" data-go="dues" style="align-self:flex-start;">Suivre mes cotisations</button>
+      </div>
+    </section>
+  `;
+}
+
+function renderHub() {
+  const subs = [
+    ["news", "Actualités"],
+    ["activities", "Activités"],
+    ["sections", "Sections"],
+    ["documents", "Documents"],
+    ["board", "Bureau"],
+  ];
+  let body = "";
+  if (!state.user && state.hubSub === "documents") {
+    body = `<div class="card stack"><h3>Bibliothèque réservée aux membres</h3><p class="muted">Connectez-vous pour consulter les statuts, règlements et comptes rendus autorisés.</p><button class="btn btn-primary" id="hubLoginBtn">Se connecter avec Google</button></div>`;
+  } else if (state.hubSub === "news") {
+    body = state.news.length === 0
+      ? `<div class="card muted">Aucune actualité enregistrée dans Firestore pour le moment.</div>`
+      : state.news.map((n) => `
+        <div class="card stack">
+          <div class="row-between"><span class="badge">${esc(n.category)}</span><span class="muted">${esc(n.authorName)}</span></div>
+          <h3>${esc(n.title)}</h3>
+          <p class="muted">${esc(n.summary)}</p>
+          <p>${esc(n.content)}</p>
+        </div>`).join("");
+  } else if (state.hubSub === "activities") {
+    body = state.activities.length === 0
+      ? `<div class="card muted">Aucune activité programmée pour le moment.</div>`
+      : state.activities.map((a) => `
+        <div class="card stack">
+          <div class="row-between"><span class="badge gold">${esc(a.type)}</span><span class="muted">${esc(a.organizer)}</span></div>
+          <h3>${esc(a.title)}</h3>
+          <p class="muted">${esc(a.description)}</p>
+          <div class="muted">📅 ${esc(a.dateLabel)} • ${esc(a.timeLabel)} • 📍 ${esc(a.location)}</div>
+          <button class="btn btn-outline" data-rsvp="${esc(a.id)}" style="align-self:flex-start;">${state.user ? "Confirmer ma présence" : "Se connecter pour participer"}</button>
+        </div>`).join("");
+  } else if (state.hubSub === "sections") {
+    body = state.sections.length === 0
+      ? `<div class="card muted">Aucune section publiée pour le moment.</div>`
+      : state.sections.map((s) => `
+        <div class="card stack">
+          <div class="row-between"><h3>${esc(s.name)}</h3><span class="badge">${esc(s.code)}</span></div>
+          <p class="muted">${esc(s.description)}</p>
+          <div class="muted">Commune : ${esc(s.commune)} • ${esc(s.meetingSchedule)} • Resp. : ${esc(s.leaderName)}</div>
+        </div>`).join("");
+  } else if (state.hubSub === "documents") {
+    body = state.documents.length === 0
+      ? `<div class="card muted">Aucun document archivé pour le moment.</div>`
+      : state.documents.map((d) => `
+        <div class="card stack">
+          <div class="row-between"><span class="badge">${esc(d.category)}</span>${d.accessLevel === "CONFIDENTIAL_BOARD" ? `<span class="badge gold">Confidentiel</span>` : ""}</div>
+          <h3>${esc(d.title)}</h3>
+          <p class="muted">${esc(d.summary)}</p>
+          <div class="muted">Version ${esc(d.version)} • ${esc(d.dateLabel)}</div>
+        </div>`).join("");
+  } else {
+    body = state.board.length === 0
+      ? `<div class="card muted">Composition du Bureau Exécutif non renseignée.</div>`
+      : state.board.map((m) => `
+        <div class="card stack">
+          <h3>${esc(m.position)}</h3>
+          <div><strong>${esc(m.fullName)}</strong> — ${esc(m.mandatePeriod)}</div>
+          <div class="muted">${esc(m.commission)}</div>
+          <p>${esc(m.bio)}</p>
+        </div>`).join("");
+  }
+
+  return `
+    <div class="card stack">
+      <span class="eyebrow">Vie associative</span>
+      <h2>Informations & Organisation</h2>
+      <div class="chips">
+        ${subs.map(([k, l]) => `<button class="chip ${state.hubSub === k ? "active" : ""}" data-hub="${k}">${l}</button>`).join("")}
+      </div>
+    </div>
+    <div class="stack">${body}</div>
+  `;
+}
+
+function renderProjects() {
+  const filtered = state.projectCategory
+    ? state.projects.filter((p) => p.category === state.projectCategory)
+    : state.projects;
+  return `
+    <div class="hero">
+      <span class="eyebrow">Module stratégique</span>
+      <h2>Projets & Initiatives</h2>
+      <p>1. Soumission → 2. Examen → 3. Validation → 4. Mise en œuvre → 5. Suivi → 6. Bilan</p>
+    </div>
+    <div class="chips">
+      <button class="chip ${!state.projectCategory ? "active" : ""}" data-pcat="">Tous (${state.projects.length})</button>
+      ${PROJECT_CATEGORIES.map(([k, l]) => `<button class="chip ${state.projectCategory === k ? "active" : ""}" data-pcat="${k}">${l}</button>`).join("")}
+    </div>
+    ${!state.user
+      ? `<div class="card stack"><p class="muted">Connectez-vous pour proposer vos initiatives et suivre leur cycle de vie.</p><button class="btn btn-primary" id="projLoginBtn">Connexion Google</button></div>`
+      : `<div class="card stack">
+          <h3>Proposer une nouvelle initiative</h3>
+          <form id="newProjectForm" class="stack">
+            <div class="grid grid-2">
+              <div class="field"><label>Titre *</label><input name="title" required minlength="3" /></div>
+              <div class="field"><label>Localité *</label><input name="locality" value="Bondoukou Centre" required /></div>
+            </div>
+            <div class="field"><label>Catégorie</label><select name="category">${PROJECT_CATEGORIES.map(([k, l]) => `<option value="${k}">${l}</option>`).join("")}</select></div>
+            <div class="field"><label>Description *</label><textarea name="description" rows="2" required minlength="5"></textarea></div>
+            <div class="field"><label>Objectifs</label><input name="objectives" /></div>
+            <button class="btn btn-primary" type="submit" style="align-self:flex-start;">Soumettre au Bureau Exécutif</button>
+          </form>
+        </div>`}
+    <div class="stack">
+      ${filtered.length === 0
+        ? `<div class="card muted">Aucun projet dans cette catégorie.</div>`
+        : filtered.map((p) => `
+          <div class="card stack">
+            <div class="row-between">
+              <span class="badge">${esc(p.status)}</span>
+              <span class="badge gold">${esc(p.category)}</span>
+            </div>
+            <h3>${esc(p.title)}</h3>
+            <p class="muted">${esc(p.description)}</p>
+            <div class="row-between muted"><span>📍 ${esc(p.locality)} • Porteur : ${esc(p.authorName)}</span><strong>${p.progressPercent ?? 0}%</strong></div>
+            <div class="progress-track"><div class="progress-fill" style="width:${Math.min(100, Math.max(0, p.progressPercent ?? 0))}%"></div></div>
+          </div>`).join("")}
+    </div>
+  `;
+}
+
+function renderDues() {
+  const year = new Date().getFullYear();
+  const mine = state.contributions.filter((c) => c.userId === state.user?.uid && c.year === year);
+  return `
+    <div class="hero">
+      <span class="badge gold" style="align-self:flex-start;">COTISATION MENSUELLE OFFICIELLE</span>
+      <h2>200 FCFA / mois</h2>
+      <p>Aucun paiement n'est validé automatiquement : chaque versement reste « En attente » jusqu'à confirmation manuelle par la Trésorerie Générale.</p>
+    </div>
+    ${!state.user
+      ? `<div class="card stack"><p class="muted">Connectez-vous pour consulter votre grille de cotisations ${year} et déclarer un versement.</p><button class="btn btn-primary" id="duesLoginBtn">Connexion Google</button></div>`
+      : `
+        <div class="card stack">
+          <h3>Calendrier personnel ${year}</h3>
+          <div class="dues-grid">
+            ${MONTHS_FR.map((m, i) => {
+              const rec = mine.find((x) => x.month === i + 1);
+              const cls = rec ? rec.status.toLowerCase() : "";
+              const lbl = rec ? (rec.status === "CONFIRMED" ? "Payé" : rec.status === "PENDING" ? "Attente" : "Refusé") : "Dû";
+              return `<div class="month-cell ${cls}"><div>${m.slice(0, 3)}</div><div>${lbl}</div></div>`;
+            }).join("")}
+          </div>
+        </div>
+        <div class="card stack">
+          <h3>Déclarer un versement (${year})</h3>
+          <form id="duesForm" class="stack">
+            <div class="grid grid-2">
+              <div class="field"><label>Mois</label><select name="month">${MONTHS_FR.map((m, i) => `<option value="${i + 1}" ${i === new Date().getMonth() ? "selected" : ""}>${m}</option>`).join("")}</select></div>
+              <div class="field"><label>Montant (min 200 FCFA)</label><input name="amount" type="number" min="200" value="200" required /></div>
+              <div class="field"><label>Mode</label><select name="method"><option value="ORANGE_MONEY">Orange Money</option><option value="MTN_MONEY">MTN MoMo</option><option value="MOOV_MONEY">Moov Money</option><option value="WAVE">Wave</option><option value="ESPECES">Espèces</option><option value="VIREMENT">Virement</option></select></div>
+              <div class="field"><label>Référence</label><input name="reference" placeholder="Optionnel" /></div>
+            </div>
+            <button class="btn btn-primary" type="submit" style="align-self:flex-start;">Enregistrer (En attente)</button>
+          </form>
+        </div>
+        <div class="stack">
+          ${state.contributions.map((c) => `
+            <div class="card stack">
+              <div class="row-between">
+                <strong>${esc(MONTHS_FR[(c.month - 1) % 12] || "Mois")} ${c.year} • ${c.amountFcfa} FCFA</strong>
+                <span class="badge ${c.status === "CONFIRMED" ? "" : c.status === "PENDING" ? "warn" : "err"}">${esc(c.status)}</span>
+              </div>
+              <div class="muted">${esc(c.memberName)} • ${esc(c.paymentMethod)} ${c.receiptCode ? `• Reçu : ${esc(c.receiptCode)}` : ""}</div>
+              ${state.isAdmin && c.status === "PENDING" ? `
+                <div class="row-between">
+                  <button class="btn btn-outline" data-contrib-reject="${esc(c.id)}">Refuser</button>
+                  <button class="btn btn-primary" data-contrib-confirm="${esc(c.id)}">Confirmer</button>
+                </div>` : ""}
+            </div>`).join("")}
+        </div>
+      `}
+  `;
+}
+
+function renderProfile() {
+  if (!state.user) {
+    return `
+      <div class="card stack" style="align-items:center;text-align:center;padding:36px 20px;">
+        <div class="logo-ring large" id="authLogoPreview"></div>
+        <h2>Espace Membre JCB</h2>
+        <p class="muted" style="max-width:440px;">Connectez-vous avec votre compte Google pour accéder à votre carte numérique, vos cotisations, vos initiatives et vos documents officiels — exactement comme sur l'application Android.</p>
+        <button class="btn btn-primary" id="profileLoginBtn">Continuer avec Google</button>
+      </div>
+    `;
+  }
+
+  const p = state.profile;
+  if (!p && !state.isAdmin) {
+    return `
+      <div class="card stack">
+        <span class="eyebrow">Adhésion</span>
+        <h2>Compléter mon profil membre</h2>
+        <form id="onboardingForm" class="stack">
+          <div class="grid grid-2">
+            <div class="field"><label>Nom *</label><input name="nom" required /></div>
+            <div class="field"><label>Prénoms *</label><input name="prenoms" required /></div>
+            <div class="field"><label>Téléphone *</label><input name="telephone" required minlength="6" /></div>
+            <div class="field"><label>Commune *</label><input name="commune" value="Bondoukou" required /></div>
+          </div>
+          <button class="btn btn-primary" type="submit" style="align-self:flex-start;">Envoyer ma demande</button>
+        </form>
+      </div>
+    `;
+  }
+
+  const fullName = p ? `${p.prenoms} ${p.nom}`.trim() : (state.user.displayName || state.user.email);
+  const memberNo = p?.memberNumber || "EN-ATTENTE";
+  const verifyPayload = `JCB-VERIFY:${memberNo}`;
+  const qrImgUrl = `https://api.qrserver.com/v1/create-qr-code/?size=180x180&color=073A23&data=${encodeURIComponent(verifyPayload)}`;
+
+  return `
+    <div class="member-card">
+      <div class="row-between">
+        <div style="display:flex;align-items:center;gap:12px;">
+          <div class="logo-ring" id="cardLogoPreview"></div>
+          <div>
+            <div class="eyebrow">JCB • BONDOUKOU</div>
+            <div style="font-size:0.8rem;opacity:0.85;">Carte Numérique de Membre</div>
+          </div>
+        </div>
+        <span class="badge gold">${esc(p?.status || (state.isAdmin ? "ACTIVE" : "PENDING"))}</span>
+      </div>
+      <div class="divider" style="background:rgba(255,255,255,0.2);"></div>
+      <div class="member-card-body">
+        <div class="stack" style="gap:4px;">
+          <h2 style="color:#fff;">${esc(fullName)}</h2>
+          <div style="color:var(--gold);font-weight:700;">${esc(state.isAdmin ? "Administrateur" : (p?.role || "MEMBER"))}</div>
+          <div style="font-size:0.72rem;opacity:0.72;margin-top:6px;">IDENTIFIANT OFFICIEL</div>
+          <div class="mono" style="font-weight:700;">${esc(memberNo)}</div>
+        </div>
+        <div style="text-align:center;">
+          <div class="qr-box"><img src="${qrImgUrl}" alt="QR code de vérification non-PII" style="width:100%;height:100%;" /></div>
+          <div style="font-size:0.7rem;opacity:0.78;margin-top:4px;">Sans données PII</div>
+        </div>
+      </div>
+    </div>
+    ${state.isAdmin ? `
+      <div class="card row-between" style="cursor:pointer;" data-go="admin">
+        <div>
+          <h3>Tableau de bord Administrateur</h3>
+          <p class="muted">Remplacer le logo en temps réel, valider les adhésions, gérer le bureau & l'audit.</p>
+        </div>
+        <button class="btn btn-primary" data-go="admin">Ouvrir</button>
+      </div>` : ""}
+    <div class="card stack">
+      <h3>Notifications officielles</h3>
+      ${state.notifications.length === 0
+        ? `<p class="muted">Aucune notification.</p>`
+        : state.notifications.slice(0, 6).map((n) => `
+          <div style="padding:10px;border-radius:12px;background:var(--surface-variant);">
+            <div class="row-between"><strong>${esc(n.title)}</strong><span class="badge">${esc(n.type)}</span></div>
+            <div class="muted">${esc(n.message)}</div>
+          </div>`).join("")}
+    </div>
+  `;
+}
+
+function renderAdmin() {
+  if (!state.isAdmin) {
+    return `<div class="card muted">Accès réservé aux administrateurs vérifiés de la JCB.</div>`;
+  }
+  const activeMembers = state.allUsers.filter((u) => u.status === "ACTIVE").length;
+  const pendingReqs = state.requests.filter((r) => r.status === "PENDING");
+  const totalConfirmed = state.contributions.filter((c) => c.status === "CONFIRMED").reduce((a, b) => a + (b.amountFcfa || 0), 0);
+  const subs = [
+    ["overview", "Aperçu"],
+    ["branding", "Logo & Web"],
+    ["requests", `Demandes (${pendingReqs.length})`],
+    ["audit", "Audit"],
+  ];
+
+  let body = "";
+  if (state.adminSub === "overview") {
+    body = `
+      <div class="grid grid-4">
+        <div class="kpi"><div class="val">${activeMembers}</div><div class="lbl">Membres validés</div></div>
+        <div class="kpi"><div class="val">${pendingReqs.length}</div><div class="lbl">En attente</div></div>
+        <div class="kpi"><div class="val">${state.sections.length}</div><div class="lbl">Sections</div></div>
+        <div class="kpi"><div class="val">${totalConfirmed} F</div><div class="lbl">Cotisations conf.</div></div>
+      </div>
+    `;
+  } else if (state.adminSub === "branding") {
+    body = `
+      <div class="card stack">
+        <h3>Logo officiel synchronisé (Android + Web)</h3>
+        <p class="muted">Tout changement effectué ici s'applique instantanément avec une animation fluide sur l'application mobile Android et sur cet espace web.</p>
+        <div class="hero" style="flex-direction:row;align-items:center;gap:18px;padding:18px;">
+          <div class="logo-ring large" id="adminLogoPreview"></div>
+          <div>
+            <h3 style="color:#fff;">JCB Bondoukou</h3>
+            <div style="color:var(--gold);font-size:0.86rem;">
+              ${state.pendingLogoDataUrl ? "Nouveau logo prêt à appliquer" : state.branding?.logoDataUrl ? `Logo personnalisé actif (v${state.branding.logoVersion ?? 1})` : "Emblème officiel par défaut"}
+            </div>
+          </div>
+        </div>
+        <div class="field">
+          <label>Choisir une image PNG/JPG/WebP depuis votre ordinateur ou téléphone</label>
+          <input type="file" id="logoFileInput" accept="image/png,image/jpeg,image/webp" />
+        </div>
+        <div class="field">
+          <label>Ou coller une URL HTTPS</label>
+          <div style="display:flex;gap:8px;">
+            <input type="url" id="logoUrlInput" placeholder="https://..." />
+            <button class="btn btn-outline" id="previewLogoUrlBtn" type="button">Aperçu</button>
+          </div>
+        </div>
+        <div class="row-between">
+          <button class="btn btn-outline" id="resetLogoBtn" type="button">Emblème par défaut</button>
+          <button class="btn btn-primary" id="applyLogoBtn" type="button" ${state.pendingLogoDataUrl ? "" : "disabled"}>Appliquer en temps réel</button>
+        </div>
+      </div>
+    `;
+  } else if (state.adminSub === "requests") {
+    body = pendingReqs.length === 0
+      ? `<div class="card muted">Aucune demande en attente.</div>`
+      : pendingReqs.map((r) => `
+        <div class="card row-between">
+          <div><strong>${esc(r.prenoms)} ${esc(r.nom)}</strong><div class="muted">${esc(r.commune)} • ${esc(r.telephone)}</div></div>
+          <div style="display:flex;gap:8px;">
+            <button class="btn btn-outline" data-req-reject="${esc(r.userId)}">Refuser</button>
+            <button class="btn btn-primary" data-req-approve="${esc(r.userId)}">Valider</button>
+          </div>
+        </div>`).join("");
+  } else {
+    body = state.auditLogs.length === 0
+      ? `<div class="card muted">Journal d'audit vide.</div>`
+      : state.auditLogs.slice(0, 30).map((l) => `
+        <div class="card stack" style="gap:4px;">
+          <div class="row-between"><span class="badge gold">${esc(l.action)}</span><span class="muted">${esc(l.actorName)}</span></div>
+          <div class="muted">${esc(l.details)}</div>
+        </div>`).join("");
+  }
+
+  return `
+    <div class="card stack">
+      <span class="eyebrow">Administration</span>
+      <h2>Console de gestion JCB</h2>
+      <div class="chips">
+        ${subs.map(([k, l]) => `<button class="chip ${state.adminSub === k ? "active" : ""}" data-admin="${k}">${l}</button>`).join("")}
+      </div>
+    </div>
+    <div class="stack">${body}</div>
+  `;
+}
+
+function render() {
+  const main = document.getElementById("mainView");
+  if (state.tab === "home") main.innerHTML = renderHome();
+  else if (state.tab === "hub") main.innerHTML = renderHub();
+  else if (state.tab === "projects") main.innerHTML = renderProjects();
+  else if (state.tab === "dues") main.innerHTML = renderDues();
+  else if (state.tab === "profile") main.innerHTML = renderProfile();
+  else if (state.tab === "admin") main.innerHTML = renderAdmin();
+
+  // Render live animated logos inside active containers
+  renderLogoInto(document.getElementById("authLogoPreview"), null, false);
+  renderLogoInto(document.getElementById("cardLogoPreview"), null, false);
+  renderLogoInto(document.getElementById("adminLogoPreview"), state.pendingLogoDataUrl ?? state.branding?.logoDataUrl, Boolean(state.pendingLogoDataUrl));
+
+  // Wire view listeners
+  main.querySelectorAll("[data-go]").forEach((el) => {
+    el.addEventListener("click", (e) => { e.stopPropagation(); setTab(el.dataset.go); });
+  });
+  ["heroJoinBtn", "hubLoginBtn", "projLoginBtn", "duesLoginBtn", "profileLoginBtn"].forEach((id) => {
+    const b = document.getElementById(id);
+    if (b) b.addEventListener("click", handleSignIn);
+  });
+  main.querySelectorAll("[data-hub]").forEach((b) => {
+    b.addEventListener("click", () => { state.hubSub = b.dataset.hub; render(); });
+  });
+  main.querySelectorAll("[data-admin]").forEach((b) => {
+    b.addEventListener("click", () => { state.adminSub = b.dataset.admin; render(); });
+  });
+  main.querySelectorAll("[data-pcat]").forEach((b) => {
+    b.addEventListener("click", () => { state.projectCategory = b.dataset.pcat; render(); });
+  });
+
+  // Activity RSVP
+  main.querySelectorAll("[data-rsvp]").forEach((b) => {
+    b.addEventListener("click", async () => {
+      if (!state.user) return handleSignIn();
+      const name = state.profile ? `${state.profile.prenoms} ${state.profile.nom}`.trim() : (state.user.displayName || "Membre JCB");
+      await setDoc(doc(db, "activities", b.dataset.rsvp, "attendance", state.user.uid), {
+        userId: state.user.uid,
+        memberName: name,
+        status: "REGISTERED",
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      showToast("Participation enregistrée.");
+    });
+  });
+
+  // Onboarding
+  const obForm = document.getElementById("onboardingForm");
+  if (obForm) {
+    obForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const fd = new FormData(obForm);
+      const batch = writeBatch(db);
+      const base = {
+        userId: state.user.uid,
+        nom: String(fd.get("nom")).trim(),
+        prenoms: String(fd.get("prenoms")).trim(),
+        telephone: String(fd.get("telephone")).trim(),
+        commune: String(fd.get("commune")).trim(),
+        sectionId: "sec_bdk_centre",
+        status: "PENDING",
+        consentAccepted: true,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      };
+      batch.set(doc(db, "users", state.user.uid), { ...base, email: state.user.email || "", role: "MEMBER", notificationsEnabled: true });
+      batch.set(doc(db, "membership_requests", state.user.uid), base);
+      await batch.commit();
+      showToast("Demande d'adhésion envoyée.");
+    });
+  }
+
+  // New project
+  const npForm = document.getElementById("newProjectForm");
+  if (npForm) {
+    npForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const fd = new FormData(npForm);
+      const authorName = state.profile ? `${state.profile.prenoms} ${state.profile.nom}`.trim() : (state.user.displayName || "Membre JCB");
+      await addDoc(collection(db, "projects"), {
+        authorId: state.user.uid,
+        authorName,
+        sectionId: state.profile?.sectionId || "sec_bdk_centre",
+        title: String(fd.get("title")).trim(),
+        description: String(fd.get("description")).trim(),
+        category: String(fd.get("category")),
+        locality: String(fd.get("locality")).trim(),
+        objectives: String(fd.get("objectives") || "").trim(),
+        expectedResults: "",
+        needs: "",
+        status: "SOUMIS",
+        progressPercent: 0,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      npForm.reset();
+      await syncPublicStats();
+      showToast("Initiative soumise au Bureau Exécutif.");
+    });
+  }
+
+  // Dues declaration
+  const duesForm = document.getElementById("duesForm");
+  if (duesForm) {
+    duesForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const fd = new FormData(duesForm);
+      const year = new Date().getFullYear();
+      const month = Number(fd.get("month"));
+      const amountFcfa = Math.max(200, Number(fd.get("amount")));
+      const docId = `${state.user.uid}_${year}_${month}`;
+      const memberName = state.profile ? `${state.profile.prenoms} ${state.profile.nom}`.trim() : (state.user.displayName || "Membre JCB");
+      const refVal = String(fd.get("reference") || "").trim();
+      const payload = {
+        userId: state.user.uid,
+        memberName,
+        sectionId: state.profile?.sectionId || "sec_bdk_centre",
+        year,
+        month,
+        amountFcfa,
+        paymentMethod: String(fd.get("method")),
+        status: "PENDING",
+        paidDateLabel: new Date().toLocaleDateString("fr-FR"),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      };
+      if (refVal) payload.paymentReference = refVal;
+      await setDoc(doc(db, "contributions", docId), payload);
+      showToast("Versement enregistré (en attente de confirmation).");
+    });
+  }
+
+  // Admin contribution confirm/reject
+  main.querySelectorAll("[data-contrib-confirm]").forEach((b) => {
+    b.addEventListener("click", async () => {
+      const id = b.dataset.contribConfirm;
+      await updateDoc(doc(db, "contributions", id), {
+        status: "CONFIRMED",
+        confirmedBy: state.user.displayName || "Trésorerie JCB",
+        receiptCode: `JCB-${id.slice(-5).toUpperCase()}`,
+        updatedAt: serverTimestamp(),
+      });
+      showToast("Cotisation confirmée.");
+    });
+  });
+  main.querySelectorAll("[data-contrib-reject]").forEach((b) => {
+    b.addEventListener("click", async () => {
+      await updateDoc(doc(db, "contributions", b.dataset.contribReject), {
+        status: "REJECTED",
+        confirmedBy: state.user.displayName || "Trésorerie JCB",
+        updatedAt: serverTimestamp(),
+      });
+      showToast("Cotisation refusée.");
+    });
+  });
+
+  // Admin membership requests
+  main.querySelectorAll("[data-req-approve]").forEach((b) => {
+    b.addEventListener("click", async () => {
+      const uid = b.dataset.reqApprove;
+      const num = `JCB-BDK-${new Date().getFullYear()}-${uid.slice(0, 4).toUpperCase()}`;
+      const batch = writeBatch(db);
+      batch.update(doc(db, "users", uid), { status: "ACTIVE", memberNumber: num, updatedAt: serverTimestamp() });
+      batch.update(doc(db, "membership_requests", uid), { status: "APPROVED", assignedMemberNumber: num, reviewedBy: state.user.uid, updatedAt: serverTimestamp() });
+      await batch.commit();
+      await syncPublicStats();
+      showToast(`Adhésion validée (${num}).`);
+    });
+  });
+  main.querySelectorAll("[data-req-reject]").forEach((b) => {
+    b.addEventListener("click", async () => {
+      const uid = b.dataset.reqReject;
+      const batch = writeBatch(db);
+      batch.update(doc(db, "users", uid), { status: "REJECTED", updatedAt: serverTimestamp() });
+      batch.update(doc(db, "membership_requests", uid), { status: "REJECTED", reviewedBy: state.user.uid, updatedAt: serverTimestamp() });
+      await batch.commit();
+      showToast("Demande refusée.");
+    });
+  });
+
+  // Admin Branding / Logo controls
+  const fileInput = document.getElementById("logoFileInput");
+  if (fileInput) {
+    fileInput.addEventListener("change", async () => {
+      const file = fileInput.files?.[0];
+      if (!file) return;
+      try {
+        state.pendingLogoDataUrl = await compressImageFile(file);
+        render();
+        showToast("Aperçu du logo prêt.");
+      } catch (err) {
+        showToast(err.message);
+      }
+    });
+  }
+  const previewBtn = document.getElementById("previewLogoUrlBtn");
+  if (previewBtn) {
+    previewBtn.addEventListener("click", () => {
+      const val = document.getElementById("logoUrlInput").value.trim();
+      if (!val.startsWith("https://")) return showToast("L'URL doit commencer par https://");
+      state.pendingLogoDataUrl = val;
+      render();
+    });
+  }
+  const applyBtn = document.getElementById("applyLogoBtn");
+  if (applyBtn) {
+    applyBtn.addEventListener("click", async () => {
+      if (!state.pendingLogoDataUrl) return;
+      const ver = (state.branding?.logoVersion ?? 0) + 1;
+      const payload = {
+        logoDataUrl: state.pendingLogoDataUrl,
+        logoVersion: ver,
+        updatedBy: state.user.displayName || "Admin JCB",
+        updatedAt: serverTimestamp(),
+      };
+      if (state.branding?.webPortalUrl) payload.webPortalUrl = state.branding.webPortalUrl;
+      await setDoc(doc(db, "public_config", "branding"), payload);
+      state.pendingLogoDataUrl = null;
+      showToast("Logo mis à jour sur Android et Web !");
+    });
+  }
+  const resetBtn = document.getElementById("resetLogoBtn");
+  if (resetBtn) {
+    resetBtn.addEventListener("click", async () => {
+      const ver = (state.branding?.logoVersion ?? 0) + 1;
+      const payload = {
+        logoVersion: ver,
+        updatedBy: state.user.displayName || "Admin JCB",
+        updatedAt: serverTimestamp(),
+      };
+      if (state.branding?.webPortalUrl) payload.webPortalUrl = state.branding.webPortalUrl;
+      await setDoc(doc(db, "public_config", "branding"), payload);
+      state.pendingLogoDataUrl = null;
+      showToast("Emblème officiel restauré.");
+    });
+  }
+}
+
+render();

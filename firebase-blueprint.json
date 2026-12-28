@@ -1,0 +1,303 @@
+{
+  "entities": {
+    "AdminMarker": {
+      "title": "AdminMarker",
+      "description": "Indicates an authorized JCB platform administrator.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the administrator." },
+        "grantedAt": { "type": "string", "format": "date-time", "description": "Server timestamp when admin access was granted." }
+      },
+      "required": ["userId", "grantedAt"]
+    },
+    "MemberProfile": {
+      "title": "MemberProfile",
+      "description": "Private member profile stored under /users/{userId}. Never publicly readable.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "nom": { "type": "string" },
+        "prenoms": { "type": "string" },
+        "telephone": { "type": "string" },
+        "email": { "type": "string" },
+        "commune": { "type": "string" },
+        "sectionId": { "type": "string" },
+        "role": { "type": "string", "enum": ["MEMBER", "SECTION_LEADER", "TREASURER", "SECRETARY_GENERAL", "PRESIDENT", "SUPER_ADMIN"] },
+        "status": { "type": "string", "enum": ["PENDING", "ACTIVE", "REJECTED", "SUSPENDED", "DISABLED"] },
+        "memberNumber": { "type": "string" },
+        "fonction": { "type": "string" },
+        "consentAccepted": { "type": "boolean" },
+        "notificationsEnabled": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Must be written with FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Must be written with FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "nom", "prenoms", "telephone", "commune", "sectionId", "role", "status", "consentAccepted", "notificationsEnabled", "createdAt", "updatedAt"]
+    },
+    "MembershipRequest": {
+      "title": "MembershipRequest",
+      "description": "Two-step admission request created by a newly registered candidate.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "nom": { "type": "string" },
+        "prenoms": { "type": "string" },
+        "telephone": { "type": "string" },
+        "commune": { "type": "string" },
+        "sectionId": { "type": "string" },
+        "status": { "type": "string", "enum": ["PENDING", "APPROVED", "REJECTED"] },
+        "consentAccepted": { "type": "boolean" },
+        "reviewNote": { "type": "string" },
+        "assignedMemberNumber": { "type": "string" },
+        "reviewedBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "nom", "prenoms", "telephone", "commune", "sectionId", "status", "consentAccepted", "createdAt", "updatedAt"]
+    },
+    "Section": {
+      "title": "Section",
+      "description": "Local organizational section of the JCB in Bondoukou and Gontougo.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "code": { "type": "string" },
+        "commune": { "type": "string" },
+        "description": { "type": "string" },
+        "leaderName": { "type": "string" },
+        "leaderRole": { "type": "string" },
+        "memberCount": { "type": "integer" },
+        "meetingSchedule": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "code", "commune", "description", "leaderName", "leaderRole", "memberCount", "meetingSchedule", "createdAt", "updatedAt"]
+    },
+    "ExecutiveMember": {
+      "title": "ExecutiveMember",
+      "description": "Public institutional entry of the JCB Executive Board (no PII).",
+      "type": "object",
+      "properties": {
+        "fullName": { "type": "string" },
+        "position": { "type": "string" },
+        "commission": { "type": "string" },
+        "mandatePeriod": { "type": "string" },
+        "bio": { "type": "string" },
+        "orderIndex": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["fullName", "position", "commission", "mandatePeriod", "bio", "orderIndex", "createdAt", "updatedAt"]
+    },
+    "NewsItem": {
+      "title": "NewsItem",
+      "description": "Official communiqués, announcements, convocations, and activity reports.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "summary": { "type": "string" },
+        "content": { "type": "string" },
+        "category": { "type": "string", "enum": ["COMMUNIQUE", "ANNONCE", "CONVOCATION", "RAPPORT", "ACTUALITE"] },
+        "authorName": { "type": "string" },
+        "authorId": { "type": "string" },
+        "sectionId": { "type": "string" },
+        "pinned": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "summary", "content", "category", "authorName", "authorId", "pinned", "createdAt", "updatedAt"]
+    },
+    "Contribution": {
+      "title": "Contribution",
+      "description": "Monthly member due record (200 FCFA). Keyed by {userId}_{year}_{month} to prevent duplicates.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "memberName": { "type": "string" },
+        "memberNumber": { "type": "string" },
+        "sectionId": { "type": "string" },
+        "year": { "type": "integer" },
+        "month": { "type": "integer" },
+        "amountFcfa": { "type": "integer" },
+        "paymentMethod": { "type": "string", "enum": ["ESPECES", "ORANGE_MONEY", "MTN_MONEY", "MOOV_MONEY", "WAVE", "VIREMENT"] },
+        "paymentReference": { "type": "string" },
+        "status": { "type": "string", "enum": ["PENDING", "CONFIRMED", "REJECTED"] },
+        "confirmedBy": { "type": "string" },
+        "receiptCode": { "type": "string" },
+        "paidDateLabel": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "memberName", "sectionId", "year", "month", "amountFcfa", "paymentMethod", "status", "paidDateLabel", "createdAt", "updatedAt"]
+    },
+    "Activity": {
+      "title": "Activity",
+      "description": "Meetings, trainings, encounters, and official events.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "description": { "type": "string" },
+        "type": { "type": "string", "enum": ["REUNION", "FORMATION", "RENCONTRE", "EVENEMENT", "CONVOCATION"] },
+        "dateLabel": { "type": "string" },
+        "timeLabel": { "type": "string" },
+        "location": { "type": "string" },
+        "sectionId": { "type": "string" },
+        "organizer": { "type": "string" },
+        "attendeeCount": { "type": "integer" },
+        "summaryReport": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "description", "type", "dateLabel", "timeLabel", "location", "organizer", "attendeeCount", "createdAt", "updatedAt"]
+    },
+    "AttendanceRecord": {
+      "title": "AttendanceRecord",
+      "description": "Member RSVP and presence tracking for an activity.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "memberName": { "type": "string" },
+        "memberNumber": { "type": "string" },
+        "status": { "type": "string", "enum": ["REGISTERED", "PRESENT", "ABSENT"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "memberName", "status", "createdAt", "updatedAt"]
+    },
+    "ProjectInitiative": {
+      "title": "ProjectInitiative",
+      "description": "Member-proposed community development project with full lifecycle.",
+      "type": "object",
+      "properties": {
+        "authorId": { "type": "string" },
+        "authorName": { "type": "string" },
+        "sectionId": { "type": "string" },
+        "title": { "type": "string" },
+        "description": { "type": "string" },
+        "category": { "type": "string", "enum": ["EDUCATION", "ENVIRONNEMENT", "ENTREPRENEURIAT", "AGRICULTURE", "CULTURE_SPORT", "NUMERIQUE", "COMMUNAUTAIRE"] },
+        "locality": { "type": "string" },
+        "objectives": { "type": "string" },
+        "expectedResults": { "type": "string" },
+        "needs": { "type": "string" },
+        "status": { "type": "string", "enum": ["BROUILLON", "SOUMIS", "EN_EXAMEN", "APPROUVE", "EN_COURS", "TERMINE", "REJETE"] },
+        "responsibleName": { "type": "string" },
+        "progressPercent": { "type": "integer" },
+        "finalReport": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["authorId", "authorName", "sectionId", "title", "description", "category", "locality", "objectives", "expectedResults", "needs", "status", "progressPercent", "createdAt", "updatedAt"]
+    },
+    "ProjectComment": {
+      "title": "ProjectComment",
+      "description": "Collaborative comment on a JCB project initiative.",
+      "type": "object",
+      "properties": {
+        "authorId": { "type": "string" },
+        "authorName": { "type": "string" },
+        "text": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["authorId", "authorName", "text", "createdAt"]
+    },
+    "JcbDocument": {
+      "title": "JcbDocument",
+      "description": "Administrative document metadata in the JCB digital library.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "category": { "type": "string", "enum": ["STATUTS", "REGLEMENT", "COMPTE_RENDU", "RAPPORT", "ADMIN", "ARCHIVE"] },
+        "version": { "type": "string" },
+        "dateLabel": { "type": "string" },
+        "summary": { "type": "string" },
+        "accessLevel": { "type": "string", "enum": ["PUBLIC_MEMBER", "CONFIDENTIAL_BOARD"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "category", "version", "dateLabel", "summary", "accessLevel", "createdAt", "updatedAt"]
+    },
+    "NotificationItem": {
+      "title": "NotificationItem",
+      "description": "Official in-app notification for JCB members.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "message": { "type": "string" },
+        "type": { "type": "string", "enum": ["ACTUALITE", "COMMUNIQUE", "REUNION", "ACTIVITE", "CONVOCATION", "ADHESION", "PROJET", "COTISATION"] },
+        "targetUserId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "message", "type", "targetUserId", "createdAt"]
+    },
+    "ReadReceipt": {
+      "title": "ReadReceipt",
+      "description": "Per-user marker for read notifications.",
+      "type": "object",
+      "properties": {
+        "notifId": { "type": "string" },
+        "readAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["notifId", "readAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Append-only administrative action log.",
+      "type": "object",
+      "properties": {
+        "actorId": { "type": "string" },
+        "actorName": { "type": "string" },
+        "action": { "type": "string" },
+        "targetType": { "type": "string" },
+        "targetId": { "type": "string" },
+        "details": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["actorId", "actorName", "action", "targetType", "targetId", "details", "createdAt"]
+    },
+    "PublicStats": {
+      "title": "PublicStats",
+      "description": "Non-PII aggregate counters displayed in real time on the public home screen.",
+      "type": "object",
+      "properties": {
+        "sectionsCount": { "type": "integer" },
+        "projectsCount": { "type": "integer" },
+        "activitiesCount": { "type": "integer" },
+        "newsCount": { "type": "integer" },
+        "activeMembersCount": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["sectionsCount", "projectsCount", "activitiesCount", "newsCount", "activeMembersCount", "updatedAt"]
+    },
+    "AppBranding": {
+      "title": "AppBranding",
+      "description": "Real-time branding configuration storing the custom JCB logo (compressed data URL or HTTPS link) and optional hosted web portal URL.",
+      "type": "object",
+      "properties": {
+        "logoDataUrl": { "type": "string" },
+        "logoVersion": { "type": "integer" },
+        "webPortalUrl": { "type": "string" },
+        "updatedBy": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["logoVersion", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/public_config/{configId}": { "schema": { "$ref": "#/entities/AppBranding" }, "description": "Real-time branding configuration (custom logo & web portal URL)." },
+    "/public_stats/{statId}": { "schema": { "$ref": "#/entities/PublicStats" }, "description": "Non-PII aggregate public summary counters." },
+    "/admins/{userId}": { "schema": { "$ref": "#/entities/AdminMarker" }, "description": "Admin authorization markers." },
+    "/users/{userId}": { "schema": { "$ref": "#/entities/MemberProfile" }, "description": "Private member profiles." },
+    "/users/{userId}/read_notifications/{notifId}": { "schema": { "$ref": "#/entities/ReadReceipt" }, "description": "User read notification receipts." },
+    "/membership_requests/{userId}": { "schema": { "$ref": "#/entities/MembershipRequest" }, "description": "One admission request per user UID." },
+    "/sections/{sectionId}": { "schema": { "$ref": "#/entities/Section" }, "description": "JCB local sections." },
+    "/executive_board/{memberId}": { "schema": { "$ref": "#/entities/ExecutiveMember" }, "description": "Executive board directory." },
+    "/news/{newsId}": { "schema": { "$ref": "#/entities/NewsItem" }, "description": "Official news and communiqués." },
+    "/contributions/{contributionId}": { "schema": { "$ref": "#/entities/Contribution" }, "description": "Monthly 200 FCFA dues." },
+    "/activities/{activityId}": { "schema": { "$ref": "#/entities/Activity" }, "description": "Meetings and events." },
+    "/activities/{activityId}/attendance/{userId}": { "schema": { "$ref": "#/entities/AttendanceRecord" }, "description": "RSVP and presence logs." },
+    "/projects/{projectId}": { "schema": { "$ref": "#/entities/ProjectInitiative" }, "description": "Community development initiatives." },
+    "/projects/{projectId}/comments/{commentId}": { "schema": { "$ref": "#/entities/ProjectComment" }, "description": "Project collaboration comments." },
+    "/documents/{docId}": { "schema": { "$ref": "#/entities/JcbDocument" }, "description": "Administrative library documents." },
+    "/notifications/{notifId}": { "schema": { "$ref": "#/entities/NotificationItem" }, "description": "Official in-app notifications." },
+    "/audit_logs/{logId}": { "schema": { "$ref": "#/entities/AuditLog" }, "description": "Immutable administrative audit logs." }
+  }
+}

@@ -1,0 +1,564 @@
+package com.example
+
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccountBalance
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Payments
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.RocketLaunch
+import androidx.compose.material.icons.outlined.AccountBalance
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Payments
+import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.RocketLaunch
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationRailItemDefaults
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import androidx.credentials.CredentialManager
+import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import androidx.compose.runtime.CompositionLocalProvider
+import com.example.data.AppBranding
+import com.example.data.JcbRepository
+import com.example.data.PublicStats
+import com.example.data.UiState
+import com.example.data.signOutUser
+import com.example.ui.JcbViewModel
+import com.example.ui.components.JcbErrorBox
+import com.example.ui.components.JcbLoadingBox
+import com.example.ui.components.LocalJcbBranding
+import com.example.ui.screens.AdminDashboardScreen
+import com.example.ui.screens.AuthScreen
+import com.example.ui.screens.CommunityHubScreen
+import com.example.ui.screens.ContributionsScreen
+import com.example.ui.screens.OnboardingScreen
+import com.example.ui.screens.ProfileAndCardScreen
+import com.example.ui.screens.ProjectsScreen
+import com.example.ui.screens.PublicHomeScreen
+import com.example.ui.theme.JcbTheme
+import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.auth
+import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.firestore.FirebaseFirestore
+
+private enum class JcbTab(
+    val route: String,
+    val labelRes: Int,
+    val selectedIcon: ImageVector,
+    val unselectedIcon: ImageVector
+) {
+    HOME("home", R.string.nav_home, Icons.Filled.Home, Icons.Outlined.Home),
+    HUB("hub", R.string.nav_hub, Icons.Filled.AccountBalance, Icons.Outlined.AccountBalance),
+    PROJECTS("projects", R.string.nav_projects, Icons.Filled.RocketLaunch, Icons.Outlined.RocketLaunch),
+    DUES("dues", R.string.nav_dues, Icons.Filled.Payments, Icons.Outlined.Payments),
+    PROFILE("profile", R.string.nav_profile, Icons.Filled.Person, Icons.Outlined.Person)
+}
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        setContent {
+            JcbTheme {
+                Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                    JcbAppRoot()
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun JcbAppRoot() {
+    var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
+    var currentTab by remember { mutableStateOf(JcbTab.HOME) }
+    var showAuthOverlay by remember { mutableStateOf(false) }
+
+    DisposableEffect(Unit) {
+        val listener = FirebaseAuth.AuthStateListener { auth ->
+            currentUser = auth.currentUser
+            if (auth.currentUser != null) {
+                showAuthOverlay = false
+            }
+        }
+        Firebase.auth.addAuthStateListener(listener)
+        onDispose { Firebase.auth.removeAuthStateListener(listener) }
+    }
+
+    val user = currentUser
+    if (user == null) {
+        val context = LocalContext.current
+        var publicStats by remember { mutableStateOf<PublicStats?>(null) }
+        var publicBranding by remember { mutableStateOf<AppBranding?>(null) }
+        DisposableEffect(Unit) {
+            val databaseId = context.getString(R.string.firestore_database_id)
+            val db = FirebaseFirestore.getInstance(databaseId)
+            val statsReg = db.collection("public_stats").document("summary")
+                .addSnapshotListener { snap, _ ->
+                    publicStats = if (snap != null && snap.exists()) {
+                        snap.toObject(PublicStats::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    } else {
+                        null
+                    }
+                }
+            val brandReg = db.collection("public_config").document("branding")
+                .addSnapshotListener { snap, _ ->
+                    publicBranding = if (snap != null && snap.exists()) {
+                        snap.toObject(AppBranding::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    } else {
+                        null
+                    }
+                }
+            onDispose {
+                statsReg.remove()
+                brandReg.remove()
+            }
+        }
+        CompositionLocalProvider(LocalJcbBranding provides publicBranding) {
+            if (showAuthOverlay) {
+                BackHandler { showAuthOverlay = false }
+                Box(modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
+                    AuthScreen(onAuthSuccess = {
+                        currentUser = Firebase.auth.currentUser
+                        showAuthOverlay = false
+                    })
+                }
+            } else {
+                JcbAdaptiveScaffold(
+                    currentTab = currentTab,
+                    onSelectTab = { currentTab = it },
+                    snackbarHostState = remember { SnackbarHostState() }
+                ) { innerPadding ->
+                    Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
+                        when (currentTab) {
+                            JcbTab.HOME -> PublicHomeScreen(
+                                isSignedIn = false,
+                                memberDisplayName = null,
+                                memberStatusLabel = null,
+                                unreadNotifications = 0,
+                                newsItems = emptyList(),
+                                activities = emptyList(),
+                                executiveMembers = emptyList(),
+                                liveSectionCount = null,
+                                liveProjectCount = null,
+                                liveActivityCount = null,
+                                liveNewsCount = null,
+                                publicStats = publicStats,
+                                onJoinClick = { showAuthOverlay = true },
+                                onOpenHub = { currentTab = JcbTab.HUB },
+                                onOpenProjects = { currentTab = JcbTab.PROJECTS },
+                                onOpenDues = { currentTab = JcbTab.DUES },
+                                onOpenProfile = { showAuthOverlay = true }
+                            )
+                        JcbTab.HUB -> CommunityHubScreen(
+                            isSignedIn = false,
+                            isAdmin = false,
+                            memberName = "",
+                            memberNumber = null,
+                            newsList = emptyList(),
+                            activities = emptyList(),
+                            sections = emptyList(),
+                            documents = emptyList(),
+                            executiveBoard = emptyList(),
+                            onRegisterAttendance = { showAuthOverlay = true },
+                            onPublishNews = { _, _, _, _, _ -> },
+                            onCreateActivity = { _, _, _, _, _, _, _ -> },
+                            onSignInPrompt = { showAuthOverlay = true }
+                        )
+                        JcbTab.PROJECTS -> ProjectsScreen(
+                            isSignedIn = false,
+                            isAdmin = false,
+                            memberName = "",
+                            memberSectionId = "",
+                            projects = emptyList(),
+                            observeComments = { kotlinx.coroutines.flow.flowOf(emptyList()) },
+                            onCreateProject = { _, _, _, _, _, _, _, _ -> showAuthOverlay = true },
+                            onUpdateLifecycle = { _, _, _, _, _ -> },
+                            onAddComment = { _, _ -> },
+                            onSignInPrompt = { showAuthOverlay = true }
+                        )
+                        JcbTab.DUES -> ContributionsScreen(
+                            isSignedIn = false,
+                            isAdmin = false,
+                            currentUserId = null,
+                            contributions = emptyList(),
+                            onSubmitPayment = { _, _, _, _, _ -> showAuthOverlay = true },
+                            onConfirmPayment = { _, _ -> },
+                            onSignInPrompt = { showAuthOverlay = true }
+                        )
+                        JcbTab.PROFILE -> AuthScreen(
+                            onAuthSuccess = {
+                                currentUser = Firebase.auth.currentUser
+                                currentTab = JcbTab.PROFILE
+                            }
+                        )
+                    }
+                }
+            }
+        }
+        }
+    } else {
+        // Key by UID so switching accounts tears down listeners and creates fresh ViewModel
+        key(user.uid) {
+            AuthenticatedJcbWorkspace(
+                currentUserId = user.uid,
+                authEmail = user.email,
+                authDisplayName = user.displayName,
+                currentTab = currentTab,
+                onSelectTab = { currentTab = it },
+                onSignedOut = {
+                    currentUser = null
+                    currentTab = JcbTab.HOME
+                }
+            )
+        }
+    }
+}
+
+@Composable
+private fun AuthenticatedJcbWorkspace(
+    currentUserId: String,
+    authEmail: String?,
+    authDisplayName: String?,
+    currentTab: JcbTab,
+    onSelectTab: (JcbTab) -> Unit,
+    onSignedOut: () -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val credentialManager = remember(context) { CredentialManager.create(context) }
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    val vm: JcbViewModel = viewModel(
+        key = currentUserId,
+        factory = viewModelFactory {
+            initializer {
+                val app = checkNotNull(this[APPLICATION_KEY])
+                val databaseId = app.getString(R.string.firestore_database_id)
+                val db = FirebaseFirestore.getInstance(databaseId)
+                JcbViewModel(JcbRepository(db), currentUserId)
+            }
+        }
+    )
+
+    val isAdmin by vm.isAdmin.collectAsStateWithLifecycle()
+    val isBusy by vm.isBusy.collectAsStateWithLifecycle()
+    val feedback by vm.feedbackMessage.collectAsStateWithLifecycle()
+    val profileState by vm.myProfile.collectAsStateWithLifecycle()
+    val sectionsState by vm.sections.collectAsStateWithLifecycle()
+    val boardState by vm.executiveBoard.collectAsStateWithLifecycle()
+    val newsState by vm.news.collectAsStateWithLifecycle()
+    val activitiesState by vm.activities.collectAsStateWithLifecycle()
+    val contribsState by vm.contributions.collectAsStateWithLifecycle()
+    val projectsState by vm.projects.collectAsStateWithLifecycle()
+    val docsState by vm.documents.collectAsStateWithLifecycle()
+    val notifsState by vm.notifications.collectAsStateWithLifecycle()
+    val readNotifIds by vm.readNotificationIds.collectAsStateWithLifecycle()
+    val publicStats by vm.publicStats.collectAsStateWithLifecycle()
+    val branding by vm.branding.collectAsStateWithLifecycle()
+    val allUsersState by vm.allUsers.collectAsStateWithLifecycle()
+    val requestsState by vm.membershipRequests.collectAsStateWithLifecycle()
+    val auditState by vm.auditLogs.collectAsStateWithLifecycle()
+
+    var showAdminScreen by remember { mutableStateOf(false) }
+
+    LaunchedEffect(feedback) {
+        feedback?.let { msg ->
+            snackbarHostState.showSnackbar(msg)
+            vm.clearFeedback()
+        }
+    }
+
+    val sections = (sectionsState as? UiState.Success)?.data.orEmpty()
+    val board = (boardState as? UiState.Success)?.data.orEmpty()
+    val news = (newsState as? UiState.Success)?.data.orEmpty()
+    val activities = (activitiesState as? UiState.Success)?.data.orEmpty()
+    val contribs = (contribsState as? UiState.Success)?.data.orEmpty()
+    val projects = (projectsState as? UiState.Success)?.data.orEmpty()
+    val docs = (docsState as? UiState.Success)?.data.orEmpty()
+    val notifs = (notifsState as? UiState.Success)?.data.orEmpty()
+    val allUsers = (allUsersState as? UiState.Success)?.data.orEmpty()
+    val requests = (requestsState as? UiState.Success)?.data.orEmpty()
+    val auditLogs = (auditState as? UiState.Success)?.data.orEmpty()
+
+    val profile = (profileState as? UiState.Success)?.data
+    val actorName = profile?.fullName?.takeIf { it.isNotBlank() } ?: authDisplayName ?: authEmail ?: "Membre JCB"
+    val unreadCount = notifs.count { it.id !in readNotifIds }
+
+    CompositionLocalProvider(LocalJcbBranding provides branding) {
+        if (showAdminScreen && isAdmin) {
+            Box(modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.navigationBars)) {
+                AdminDashboardScreen(
+                    actorName = actorName,
+                    branding = branding,
+                    users = allUsers,
+                    requests = requests,
+                    sections = sections,
+                    executiveBoard = board,
+                    contributions = contribs,
+                    projects = projects,
+                    auditLogs = auditLogs,
+                    isBusy = isBusy,
+                    onReviewRequest = { targetUid, approve, num, role, note ->
+                        vm.reviewMembership(targetUid, approve, num, role, note, actorName)
+                    },
+                    onUpdateMember = { targetUid, status, role, fn ->
+                        vm.updateMemberRole(targetUid, status, role, fn, actorName)
+                    },
+                    onSaveExecutiveMember = { id, name, pos, comm, mand, bio, order ->
+                        vm.saveExecutiveMember(id, name, pos, comm, mand, bio, order, actorName)
+                    },
+                    onUpdateBrandingLogo = { logoDataUrl -> vm.updateBrandingLogo(logoDataUrl, actorName) },
+                    onResetBrandingLogo = { vm.resetBrandingLogo(actorName) },
+                    onUpdateWebPortalUrl = { url -> vm.updateWebPortalUrl(url, actorName) },
+                    onSeedReferenceData = { vm.seedReferenceData(actorName) },
+                    onBack = { showAdminScreen = false }
+                )
+            }
+            return@CompositionLocalProvider
+        }
+
+    JcbAdaptiveScaffold(
+        currentTab = currentTab,
+        onSelectTab = onSelectTab,
+        snackbarHostState = snackbarHostState
+    ) { innerPadding ->
+        Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
+            when (val pState = profileState) {
+                is UiState.Loading -> JcbLoadingBox("Chargement de votre espace JCB…")
+                is UiState.Error -> JcbErrorBox(pState.message)
+                is UiState.Success -> {
+                    val needsOnboarding = pState.data == null && !isAdmin
+                    if (needsOnboarding && currentTab == JcbTab.PROFILE) {
+                        OnboardingScreen(
+                            sections = sections,
+                            isBusy = isBusy,
+                            defaultEmail = authEmail,
+                            onSubmit = { nom, prenoms, tel, commune, sectionId, consent ->
+                                vm.submitApplication(nom, prenoms, tel, commune, sectionId, consent)
+                            }
+                        )
+                    } else {
+                        when (currentTab) {
+                            JcbTab.HOME -> PublicHomeScreen(
+                                isSignedIn = true,
+                                memberDisplayName = actorName,
+                                memberStatusLabel = if (isAdmin) "Admin" else profile?.statusEnum?.label,
+                                unreadNotifications = unreadCount,
+                                newsItems = news,
+                                activities = activities,
+                                executiveMembers = board,
+                                liveSectionCount = (sectionsState as? UiState.Success)?.data?.size,
+                                liveProjectCount = (projectsState as? UiState.Success)?.data?.size,
+                                liveActivityCount = (activitiesState as? UiState.Success)?.data?.size,
+                                liveNewsCount = (newsState as? UiState.Success)?.data?.size,
+                                publicStats = publicStats,
+                                onJoinClick = { onSelectTab(JcbTab.PROFILE) },
+                                onOpenHub = { onSelectTab(JcbTab.HUB) },
+                                onOpenProjects = { onSelectTab(JcbTab.PROJECTS) },
+                                onOpenDues = { onSelectTab(JcbTab.DUES) },
+                                onOpenProfile = { onSelectTab(JcbTab.PROFILE) }
+                            )
+                            JcbTab.HUB -> CommunityHubScreen(
+                                isSignedIn = true,
+                                isAdmin = isAdmin,
+                                memberName = actorName,
+                                memberNumber = profile?.memberNumber,
+                                newsList = news,
+                                activities = activities,
+                                sections = sections,
+                                documents = docs,
+                                executiveBoard = board,
+                                onRegisterAttendance = { actId -> vm.registerForActivity(actId, actorName, profile?.memberNumber) },
+                                onPublishNews = { t, s, c, cat, pin -> vm.publishNews(t, s, c, cat, actorName, pin) },
+                                onCreateActivity = { t, d, type, date, time, loc, org ->
+                                    vm.createActivity(t, d, type, date, time, loc, org, actorName)
+                                },
+                                onSignInPrompt = { onSelectTab(JcbTab.PROFILE) }
+                            )
+                            JcbTab.PROJECTS -> ProjectsScreen(
+                                isSignedIn = true,
+                                isAdmin = isAdmin,
+                                memberName = actorName,
+                                memberSectionId = profile?.sectionId ?: "sec_bdk_centre",
+                                projects = projects,
+                                observeComments = { id -> vm.observeProjectComments(id) },
+                                onCreateProject = { t, d, cat, loc, obj, res, needs, submit ->
+                                    vm.createProject(actorName, profile?.sectionId ?: "sec_bdk_centre", t, d, cat, loc, obj, res, needs, submit)
+                                },
+                                onUpdateLifecycle = { proj, st, prog, resp, rep ->
+                                    vm.updateProjectLifecycle(proj, st, prog, resp, rep, actorName)
+                                },
+                                onAddComment = { projId, text -> vm.addProjectComment(projId, actorName, text) },
+                                onSignInPrompt = { onSelectTab(JcbTab.PROFILE) }
+                            )
+                            JcbTab.DUES -> ContributionsScreen(
+                                isSignedIn = true,
+                                isAdmin = isAdmin,
+                                currentUserId = currentUserId,
+                                contributions = contribs,
+                                onSubmitPayment = { year, month, amt, method, ref ->
+                                    vm.submitContribution(
+                                        memberName = actorName,
+                                        memberNumber = profile?.memberNumber,
+                                        sectionId = profile?.sectionId ?: "sec_bdk_centre",
+                                        year = year,
+                                        month = month,
+                                        amountFcfa = amt,
+                                        method = method,
+                                        reference = ref
+                                    )
+                                },
+                                onConfirmPayment = { c, approve -> vm.confirmContribution(c, approve, actorName) },
+                                onSignInPrompt = { onSelectTab(JcbTab.PROFILE) }
+                            )
+                            JcbTab.PROFILE -> ProfileAndCardScreen(
+                                profile = profile,
+                                authEmail = authEmail,
+                                isAdmin = isAdmin,
+                                sections = sections,
+                                notifications = notifs,
+                                readNotifIds = readNotifIds,
+                                onUpdateProfile = { nom, prenoms, tel, comm, notif ->
+                                    vm.updateProfile(nom, prenoms, tel, comm, notif)
+                                },
+                                onMarkNotificationRead = { vm.markNotificationRead(it) },
+                                onOpenAdmin = { showAdminScreen = true },
+                                onSignOut = {
+                                    signOutUser(credentialManager, scope, onSignOutComplete = onSignedOut)
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+    }
+}
+
+@Composable
+private fun JcbAdaptiveScaffold(
+    currentTab: JcbTab,
+    onSelectTab: (JcbTab) -> Unit,
+    snackbarHostState: SnackbarHostState,
+    content: @Composable (androidx.compose.foundation.layout.PaddingValues) -> Unit
+) {
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val useRail = maxWidth >= 600.dp
+        if (useRail) {
+            Row(modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
+                NavigationRail(containerColor = MaterialTheme.colorScheme.surface) {
+                    JcbTab.entries.forEach { tab ->
+                        val selected = tab == currentTab
+                        NavigationRailItem(
+                            selected = selected,
+                            onClick = { onSelectTab(tab) },
+                            icon = {
+                                Icon(
+                                    if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                    contentDescription = stringResource(tab.labelRes)
+                                )
+                            },
+                            label = { Text(stringResource(tab.labelRes)) },
+                            colors = NavigationRailItemDefaults.colors(
+                                selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                selectedTextColor = MaterialTheme.colorScheme.onSurface,
+                                indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                                unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                            ),
+                            modifier = Modifier.testTag("nav_rail_${tab.route}")
+                        )
+                    }
+                }
+                Scaffold(
+                    snackbarHost = { SnackbarHost(snackbarHostState) },
+                    contentWindowInsets = WindowInsets(0, 0, 0, 0),
+                    modifier = Modifier.weight(1f),
+                    content = content
+                )
+            }
+        } else {
+            Scaffold(
+                snackbarHost = { SnackbarHost(snackbarHostState) },
+                contentWindowInsets = WindowInsets.safeDrawing,
+                bottomBar = {
+                    NavigationBar(
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        tonalElevation = 2.dp
+                    ) {
+                        JcbTab.entries.forEach { tab ->
+                            val selected = tab == currentTab
+                            NavigationBarItem(
+                                selected = selected,
+                                onClick = { onSelectTab(tab) },
+                                icon = {
+                                    Icon(
+                                        if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                        contentDescription = stringResource(tab.labelRes)
+                                    )
+                                },
+                                label = { Text(stringResource(tab.labelRes), maxLines = 1) },
+                                colors = NavigationBarItemDefaults.colors(
+                                    selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    selectedTextColor = MaterialTheme.colorScheme.onSurface,
+                                    indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                ),
+                                modifier = Modifier.testTag("nav_bar_${tab.route}")
+                            )
+                        }
+                    }
+                },
+                content = content
+            )
+        }
+    }
+}

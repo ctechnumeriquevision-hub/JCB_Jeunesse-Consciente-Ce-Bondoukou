@@ -1,0 +1,455 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- GLOBAL PRIMITIVES ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+    function incoming() { return request.resource.data; }
+    function existing() { return resource.data; }
+    function isSignedIn() { return request.auth != null; }
+    function isOwner(uid) { return isSignedIn() && request.auth.uid == uid; }
+    function isAdmin() {
+      return isSignedIn() && (
+        ('email' in request.auth.token && 'email_verified' in request.auth.token &&
+          request.auth.token.email == 'ctechnumeriquevision@gmail.com' &&
+          request.auth.token.email_verified == true) ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+    function isOptString(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+    function isValidTimestampBound(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    // --- VALIDATION HELPERS ---
+    function isValidMemberProfile(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+        data.nom is string && data.nom.size() >= 1 && data.nom.size() <= 80 &&
+        data.prenoms is string && data.prenoms.size() >= 1 && data.prenoms.size() <= 120 &&
+        data.telephone is string && data.telephone.size() >= 6 && data.telephone.size() <= 30 &&
+        isOptString(data, 'email', 160) &&
+        data.commune is string && data.commune.size() >= 2 && data.commune.size() <= 80 &&
+        data.sectionId is string && data.sectionId.size() >= 1 && data.sectionId.size() <= 64 &&
+        data.role in ['MEMBER', 'SECTION_LEADER', 'TREASURER', 'SECRETARY_GENERAL', 'PRESIDENT', 'SUPER_ADMIN'] &&
+        data.status in ['PENDING', 'ACTIVE', 'REJECTED', 'SUSPENDED', 'DISABLED'] &&
+        isOptString(data, 'memberNumber', 40) &&
+        isOptString(data, 'fonction', 100) &&
+        data.consentAccepted is bool &&
+        data.notificationsEnabled is bool &&
+        isValidTimestampBound(data.createdAt) &&
+        isValidTimestampBound(data.updatedAt);
+    }
+
+    function isValidMembershipRequest(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+        data.nom is string && data.nom.size() >= 1 && data.nom.size() <= 80 &&
+        data.prenoms is string && data.prenoms.size() >= 1 && data.prenoms.size() <= 120 &&
+        data.telephone is string && data.telephone.size() >= 6 && data.telephone.size() <= 30 &&
+        data.commune is string && data.commune.size() >= 2 && data.commune.size() <= 80 &&
+        data.sectionId is string && data.sectionId.size() >= 1 && data.sectionId.size() <= 64 &&
+        data.status in ['PENDING', 'APPROVED', 'REJECTED'] &&
+        data.consentAccepted == true &&
+        isOptString(data, 'reviewNote', 300) &&
+        isOptString(data, 'assignedMemberNumber', 40) &&
+        isOptString(data, 'reviewedBy', 128) &&
+        isValidTimestampBound(data.createdAt) &&
+        isValidTimestampBound(data.updatedAt);
+    }
+
+    function isValidSection(data) {
+      return data.name is string && data.name.size() >= 2 && data.name.size() <= 100 &&
+        data.code is string && data.code.size() >= 2 && data.code.size() <= 20 &&
+        data.commune is string && data.commune.size() >= 2 && data.commune.size() <= 80 &&
+        data.description is string && data.description.size() <= 500 &&
+        data.leaderName is string && data.leaderName.size() <= 120 &&
+        data.leaderRole is string && data.leaderRole.size() <= 80 &&
+        data.memberCount is int && data.memberCount >= 0 && data.memberCount <= 100000 &&
+        data.meetingSchedule is string && data.meetingSchedule.size() <= 160 &&
+        isValidTimestampBound(data.createdAt) &&
+        isValidTimestampBound(data.updatedAt);
+    }
+
+    function isValidExecutiveMember(data) {
+      return data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 120 &&
+        data.position is string && data.position.size() >= 2 && data.position.size() <= 100 &&
+        data.commission is string && data.commission.size() <= 120 &&
+        data.mandatePeriod is string && data.mandatePeriod.size() <= 60 &&
+        data.bio is string && data.bio.size() <= 600 &&
+        data.orderIndex is int && data.orderIndex >= 0 && data.orderIndex <= 200 &&
+        isValidTimestampBound(data.createdAt) &&
+        isValidTimestampBound(data.updatedAt);
+    }
+
+    function isValidNews(data) {
+      return data.title is string && data.title.size() >= 3 && data.title.size() <= 160 &&
+        data.summary is string && data.summary.size() >= 3 && data.summary.size() <= 400 &&
+        data.content is string && data.content.size() >= 5 && data.content.size() <= 4000 &&
+        data.category in ['COMMUNIQUE', 'ANNONCE', 'CONVOCATION', 'RAPPORT', 'ACTUALITE'] &&
+        data.authorName is string && data.authorName.size() >= 2 && data.authorName.size() <= 120 &&
+        data.authorId is string && data.authorId.size() >= 1 && data.authorId.size() <= 128 &&
+        isOptString(data, 'sectionId', 64) &&
+        data.pinned is bool &&
+        isValidTimestampBound(data.createdAt) &&
+        isValidTimestampBound(data.updatedAt);
+    }
+
+    function isValidContribution(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+        data.memberName is string && data.memberName.size() >= 2 && data.memberName.size() <= 160 &&
+        isOptString(data, 'memberNumber', 40) &&
+        data.sectionId is string && data.sectionId.size() >= 1 && data.sectionId.size() <= 64 &&
+        data.year is int && data.year >= 2020 && data.year <= 2100 &&
+        data.month is int && data.month >= 1 && data.month <= 12 &&
+        data.amountFcfa is int && data.amountFcfa >= 200 && data.amountFcfa <= 500000 &&
+        data.paymentMethod in ['ESPECES', 'ORANGE_MONEY', 'MTN_MONEY', 'MOOV_MONEY', 'WAVE', 'VIREMENT'] &&
+        isOptString(data, 'paymentReference', 80) &&
+        data.status in ['PENDING', 'CONFIRMED', 'REJECTED'] &&
+        isOptString(data, 'confirmedBy', 120) &&
+        isOptString(data, 'receiptCode', 60) &&
+        data.paidDateLabel is string && data.paidDateLabel.size() <= 40 &&
+        isValidTimestampBound(data.createdAt) &&
+        isValidTimestampBound(data.updatedAt);
+    }
+
+    function isValidActivity(data) {
+      return data.title is string && data.title.size() >= 3 && data.title.size() <= 160 &&
+        data.description is string && data.description.size() <= 2000 &&
+        data.type in ['REUNION', 'FORMATION', 'RENCONTRE', 'EVENEMENT', 'CONVOCATION'] &&
+        data.dateLabel is string && data.dateLabel.size() >= 2 && data.dateLabel.size() <= 60 &&
+        data.timeLabel is string && data.timeLabel.size() >= 2 && data.timeLabel.size() <= 40 &&
+        data.location is string && data.location.size() >= 2 && data.location.size() <= 160 &&
+        isOptString(data, 'sectionId', 64) &&
+        data.organizer is string && data.organizer.size() <= 120 &&
+        data.attendeeCount is int && data.attendeeCount >= 0 && data.attendeeCount <= 50000 &&
+        isOptString(data, 'summaryReport', 2000) &&
+        isValidTimestampBound(data.createdAt) &&
+        isValidTimestampBound(data.updatedAt);
+    }
+
+    function isValidAttendance(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+        data.memberName is string && data.memberName.size() >= 2 && data.memberName.size() <= 160 &&
+        isOptString(data, 'memberNumber', 40) &&
+        data.status in ['REGISTERED', 'PRESENT', 'ABSENT'] &&
+        isValidTimestampBound(data.createdAt) &&
+        isValidTimestampBound(data.updatedAt);
+    }
+
+    function isValidProject(data) {
+      return data.authorId is string && data.authorId.size() >= 1 && data.authorId.size() <= 128 &&
+        data.authorName is string && data.authorName.size() >= 2 && data.authorName.size() <= 160 &&
+        data.sectionId is string && data.sectionId.size() >= 1 && data.sectionId.size() <= 64 &&
+        data.title is string && data.title.size() >= 3 && data.title.size() <= 160 &&
+        data.description is string && data.description.size() >= 5 && data.description.size() <= 2000 &&
+        data.category in ['EDUCATION', 'ENVIRONNEMENT', 'ENTREPRENEURIAT', 'AGRICULTURE', 'CULTURE_SPORT', 'NUMERIQUE', 'COMMUNAUTAIRE'] &&
+        data.locality is string && data.locality.size() >= 2 && data.locality.size() <= 120 &&
+        data.objectives is string && data.objectives.size() <= 1000 &&
+        data.expectedResults is string && data.expectedResults.size() <= 1000 &&
+        data.needs is string && data.needs.size() <= 1000 &&
+        data.status in ['BROUILLON', 'SOUMIS', 'EN_EXAMEN', 'APPROUVE', 'EN_COURS', 'TERMINE', 'REJETE'] &&
+        isOptString(data, 'responsibleName', 120) &&
+        data.progressPercent is int && data.progressPercent >= 0 && data.progressPercent <= 100 &&
+        isOptString(data, 'finalReport', 2500) &&
+        isValidTimestampBound(data.createdAt) &&
+        isValidTimestampBound(data.updatedAt);
+    }
+
+    function isValidProjectComment(data) {
+      return data.authorId is string && data.authorId.size() >= 1 && data.authorId.size() <= 128 &&
+        data.authorName is string && data.authorName.size() >= 2 && data.authorName.size() <= 120 &&
+        data.text is string && data.text.size() >= 1 && data.text.size() <= 800 &&
+        isValidTimestampBound(data.createdAt);
+    }
+
+    function isValidDocument(data) {
+      return data.title is string && data.title.size() >= 3 && data.title.size() <= 160 &&
+        data.category in ['STATUTS', 'REGLEMENT', 'COMPTE_RENDU', 'RAPPORT', 'ADMIN', 'ARCHIVE'] &&
+        data.version is string && data.version.size() <= 30 &&
+        data.dateLabel is string && data.dateLabel.size() <= 40 &&
+        data.summary is string && data.summary.size() <= 1200 &&
+        data.accessLevel in ['PUBLIC_MEMBER', 'CONFIDENTIAL_BOARD'] &&
+        isValidTimestampBound(data.createdAt) &&
+        isValidTimestampBound(data.updatedAt);
+    }
+
+    function isValidNotification(data) {
+      return data.title is string && data.title.size() >= 2 && data.title.size() <= 140 &&
+        data.message is string && data.message.size() >= 2 && data.message.size() <= 800 &&
+        data.type in ['ACTUALITE', 'COMMUNIQUE', 'REUNION', 'ACTIVITE', 'CONVOCATION', 'ADHESION', 'PROJET', 'COTISATION'] &&
+        data.targetUserId is string && data.targetUserId.size() >= 1 && data.targetUserId.size() <= 128 &&
+        isValidTimestampBound(data.createdAt);
+    }
+
+    function isValidAuditLog(data) {
+      return data.actorId is string && data.actorId.size() >= 1 && data.actorId.size() <= 128 &&
+        data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 120 &&
+        data.action is string && data.action.size() >= 2 && data.action.size() <= 100 &&
+        data.targetType is string && data.targetType.size() >= 2 && data.targetType.size() <= 60 &&
+        data.targetId is string && data.targetId.size() >= 1 && data.targetId.size() <= 128 &&
+        data.details is string && data.details.size() <= 500 &&
+        isValidTimestampBound(data.createdAt);
+    }
+
+    function isValidPublicStats(data) {
+      return data.sectionsCount is int && data.sectionsCount >= 0 && data.sectionsCount <= 10000 &&
+        data.projectsCount is int && data.projectsCount >= 0 && data.projectsCount <= 100000 &&
+        data.activitiesCount is int && data.activitiesCount >= 0 && data.activitiesCount <= 100000 &&
+        data.newsCount is int && data.newsCount >= 0 && data.newsCount <= 100000 &&
+        data.activeMembersCount is int && data.activeMembersCount >= 0 && data.activeMembersCount <= 1000000 &&
+        isValidTimestampBound(data.updatedAt);
+    }
+
+    function isValidPublicBranding(data) {
+      return (!('logoDataUrl' in data) || (
+          data.logoDataUrl is string &&
+          data.logoDataUrl.size() <= 300000 &&
+          (data.logoDataUrl.matches('^data:image/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$') ||
+           data.logoDataUrl.matches('^https://.+'))
+        )) &&
+        data.logoVersion is int && data.logoVersion >= 0 && data.logoVersion <= 1000000000 &&
+        (!('webPortalUrl' in data) || (
+          data.webPortalUrl is string &&
+          data.webPortalUrl.size() <= 400 &&
+          data.webPortalUrl.matches('^https://.+')
+        )) &&
+        isOptString(data, 'updatedBy', 120) &&
+        isValidTimestampBound(data.updatedAt);
+    }
+
+    // --- COLLECTIONS ---
+
+    // Aggregate non-PII public counters for real-time display on the public home screen
+    match /public_stats/{statId} {
+      allow get: if statId == 'summary';
+      allow list: if false;
+      allow create, update: if statId == 'summary' && isAdmin() && isValidPublicStats(incoming()) &&
+        incoming().keys().hasAll(['sectionsCount', 'projectsCount', 'activitiesCount', 'newsCount', 'activeMembersCount', 'updatedAt']) &&
+        incoming().keys().hasOnly(['sectionsCount', 'projectsCount', 'activitiesCount', 'newsCount', 'activeMembersCount', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    // Real-time branding configuration (custom JCB logo & optional hosted web URL)
+    match /public_config/{configId} {
+      allow get: if configId == 'branding';
+      allow list: if false;
+      allow create, update: if configId == 'branding' && isAdmin() && isValidPublicBranding(incoming()) &&
+        incoming().keys().hasAll(['logoVersion', 'updatedAt']) &&
+        incoming().keys().hasOnly(['logoDataUrl', 'logoVersion', 'webPortalUrl', 'updatedBy', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    match /admins/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create, update, delete: if isAdmin() && isValidId(userId);
+    }
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(userId) && isSignedIn() && isValidMemberProfile(incoming()) &&
+        incoming().userId == userId &&
+        incoming().keys().hasAll(['userId', 'nom', 'prenoms', 'telephone', 'commune', 'sectionId', 'role', 'status', 'consentAccepted', 'notificationsEnabled', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['userId', 'nom', 'prenoms', 'telephone', 'email', 'commune', 'sectionId', 'role', 'status', 'memberNumber', 'fonction', 'consentAccepted', 'notificationsEnabled', 'createdAt', 'updatedAt']) &&
+        (
+          isAdmin() ||
+          (isOwner(userId) && incoming().role == 'MEMBER' && incoming().status == 'PENDING' && incoming().consentAccepted == true && !('memberNumber' in incoming()) && !('fonction' in incoming()))
+        );
+      allow update: if isValidId(userId) && isSignedIn() && isValidMemberProfile(incoming()) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        (
+          isAdmin() ||
+          (isOwner(userId) && incoming().diff(existing()).affectedKeys().hasOnly(['nom', 'prenoms', 'telephone', 'commune', 'notificationsEnabled', 'updatedAt']))
+        );
+      allow delete: if isValidId(userId) && isAdmin();
+
+      match /read_notifications/{notifId} {
+        allow get, list: if isOwner(userId) || isAdmin();
+        allow create: if isValidId(notifId) && isOwner(userId) &&
+          incoming().keys().hasAll(['notifId', 'readAt']) &&
+          incoming().keys().hasOnly(['notifId', 'readAt']) &&
+          incoming().notifId == notifId &&
+          isValidTimestampBound(incoming().readAt);
+        allow delete: if isValidId(notifId) && isOwner(userId);
+      }
+    }
+
+    match /membership_requests/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
+      allow create: if isValidId(userId) && isOwner(userId) && isValidMembershipRequest(incoming()) &&
+        incoming().userId == userId &&
+        incoming().status == 'PENDING' &&
+        incoming().keys().hasAll(['userId', 'nom', 'prenoms', 'telephone', 'commune', 'sectionId', 'status', 'consentAccepted', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['userId', 'nom', 'prenoms', 'telephone', 'commune', 'sectionId', 'status', 'consentAccepted', 'reviewNote', 'assignedMemberNumber', 'reviewedBy', 'createdAt', 'updatedAt']);
+      allow update: if isValidId(userId) && isSignedIn() && isValidMembershipRequest(incoming()) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        isAdmin();
+      allow delete: if isValidId(userId) && isAdmin();
+    }
+
+    match /sections/{sectionId} {
+      allow get: if isValidId(sectionId) && isSignedIn();
+      allow list: if isSignedIn();
+      allow create: if isValidId(sectionId) && isAdmin() && isValidSection(incoming()) &&
+        incoming().keys().hasAll(['name', 'code', 'commune', 'description', 'leaderName', 'leaderRole', 'memberCount', 'meetingSchedule', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['name', 'code', 'commune', 'description', 'leaderName', 'leaderRole', 'memberCount', 'meetingSchedule', 'createdAt', 'updatedAt']);
+      allow update: if isValidId(sectionId) && isAdmin() && isValidSection(incoming()) &&
+        incoming().createdAt == existing().createdAt;
+      allow delete: if isValidId(sectionId) && isAdmin();
+    }
+
+    match /executive_board/{memberId} {
+      allow get: if isValidId(memberId) && isSignedIn();
+      allow list: if isSignedIn();
+      allow create: if isValidId(memberId) && isAdmin() && isValidExecutiveMember(incoming()) &&
+        incoming().keys().hasAll(['fullName', 'position', 'commission', 'mandatePeriod', 'bio', 'orderIndex', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['fullName', 'position', 'commission', 'mandatePeriod', 'bio', 'orderIndex', 'createdAt', 'updatedAt']);
+      allow update: if isValidId(memberId) && isAdmin() && isValidExecutiveMember(incoming()) &&
+        incoming().createdAt == existing().createdAt;
+      allow delete: if isValidId(memberId) && isAdmin();
+    }
+
+    match /news/{newsId} {
+      allow get: if isValidId(newsId) && isSignedIn();
+      allow list: if isSignedIn();
+      allow create: if isValidId(newsId) && isAdmin() && isValidNews(incoming()) &&
+        incoming().authorId == request.auth.uid &&
+        incoming().keys().hasAll(['title', 'summary', 'content', 'category', 'authorName', 'authorId', 'pinned', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['title', 'summary', 'content', 'category', 'authorName', 'authorId', 'sectionId', 'pinned', 'createdAt', 'updatedAt']);
+      allow update: if isValidId(newsId) && isAdmin() && isValidNews(incoming()) &&
+        incoming().authorId == existing().authorId &&
+        incoming().createdAt == existing().createdAt;
+      allow delete: if isValidId(newsId) && isAdmin();
+    }
+
+    match /contributions/{contributionId} {
+      allow get: if isValidId(contributionId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow create: if isValidId(contributionId) && isSignedIn() && isValidContribution(incoming()) &&
+        incoming().keys().hasAll(['userId', 'memberName', 'sectionId', 'year', 'month', 'amountFcfa', 'paymentMethod', 'status', 'paidDateLabel', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['userId', 'memberName', 'memberNumber', 'sectionId', 'year', 'month', 'amountFcfa', 'paymentMethod', 'paymentReference', 'status', 'confirmedBy', 'receiptCode', 'paidDateLabel', 'createdAt', 'updatedAt']) &&
+        (
+          isAdmin() ||
+          (incoming().userId == request.auth.uid && incoming().status == 'PENDING' && !('confirmedBy' in incoming()) && !('receiptCode' in incoming()))
+        );
+      allow update: if isValidId(contributionId) && isAdmin() && isValidContribution(incoming()) &&
+        incoming().userId == existing().userId &&
+        incoming().year == existing().year &&
+        incoming().month == existing().month &&
+        incoming().createdAt == existing().createdAt;
+      allow delete: if isValidId(contributionId) && isAdmin();
+    }
+
+    match /activities/{activityId} {
+      allow get: if isValidId(activityId) && isSignedIn();
+      allow list: if isSignedIn();
+      allow create: if isValidId(activityId) && isAdmin() && isValidActivity(incoming()) &&
+        incoming().keys().hasAll(['title', 'description', 'type', 'dateLabel', 'timeLabel', 'location', 'organizer', 'attendeeCount', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['title', 'description', 'type', 'dateLabel', 'timeLabel', 'location', 'sectionId', 'organizer', 'attendeeCount', 'summaryReport', 'createdAt', 'updatedAt']);
+      allow update: if isValidId(activityId) && isAdmin() && isValidActivity(incoming()) &&
+        incoming().createdAt == existing().createdAt;
+      allow delete: if isValidId(activityId) && isAdmin();
+
+      match /attendance/{userId} {
+        allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+        allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+        allow create: if isValidId(userId) && isSignedIn() && isValidAttendance(incoming()) &&
+          incoming().userId == userId &&
+          incoming().keys().hasAll(['userId', 'memberName', 'status', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'memberName', 'memberNumber', 'status', 'createdAt', 'updatedAt']) &&
+          (isAdmin() || (isOwner(userId) && incoming().status == 'REGISTERED'));
+        allow update: if isValidId(userId) && isAdmin() && isValidAttendance(incoming()) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt;
+        allow delete: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      }
+    }
+
+    match /projects/{projectId} {
+      allow get: if isValidId(projectId) && isSignedIn() && (
+        existing().authorId == request.auth.uid ||
+        existing().status in ['APPROUVE', 'EN_COURS', 'TERMINE'] ||
+        isAdmin()
+      );
+      allow list: if isSignedIn() && (
+        resource.data.authorId == request.auth.uid ||
+        resource.data.status in ['APPROUVE', 'EN_COURS', 'TERMINE'] ||
+        isAdmin()
+      );
+      allow create: if isValidId(projectId) && isSignedIn() && isValidProject(incoming()) &&
+        incoming().keys().hasAll(['authorId', 'authorName', 'sectionId', 'title', 'description', 'category', 'locality', 'objectives', 'expectedResults', 'needs', 'status', 'progressPercent', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['authorId', 'authorName', 'sectionId', 'title', 'description', 'category', 'locality', 'objectives', 'expectedResults', 'needs', 'status', 'responsibleName', 'progressPercent', 'finalReport', 'createdAt', 'updatedAt']) &&
+        (
+          isAdmin() ||
+          (incoming().authorId == request.auth.uid && incoming().status in ['BROUILLON', 'SOUMIS'] && incoming().progressPercent == 0)
+        );
+      allow update: if isValidId(projectId) && isSignedIn() && isValidProject(incoming()) &&
+        incoming().authorId == existing().authorId &&
+        incoming().createdAt == existing().createdAt &&
+        (
+          isAdmin() ||
+          (
+            existing().authorId == request.auth.uid &&
+            existing().status in ['BROUILLON', 'SOUMIS'] &&
+            incoming().status in ['BROUILLON', 'SOUMIS'] &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'category', 'locality', 'objectives', 'expectedResults', 'needs', 'status', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(projectId) && (
+        isAdmin() ||
+        (isSignedIn() && existing().authorId == request.auth.uid && existing().status == 'BROUILLON')
+      );
+
+      match /comments/{commentId} {
+        allow get: if isValidId(commentId) && isSignedIn();
+        allow list: if isSignedIn();
+        allow create: if isValidId(commentId) && isSignedIn() && isValidProjectComment(incoming()) &&
+          incoming().authorId == request.auth.uid &&
+          incoming().keys().hasAll(['authorId', 'authorName', 'text', 'createdAt']) &&
+          incoming().keys().hasOnly(['authorId', 'authorName', 'text', 'createdAt']);
+        allow delete: if isValidId(commentId) && (isAdmin() || existing().authorId == request.auth.uid);
+      }
+    }
+
+    match /documents/{docId} {
+      allow get: if isValidId(docId) && isSignedIn() && (existing().accessLevel == 'PUBLIC_MEMBER' || isAdmin());
+      allow list: if isSignedIn() && (resource.data.accessLevel == 'PUBLIC_MEMBER' || isAdmin());
+      allow create: if isValidId(docId) && isAdmin() && isValidDocument(incoming()) &&
+        incoming().keys().hasAll(['title', 'category', 'version', 'dateLabel', 'summary', 'accessLevel', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['title', 'category', 'version', 'dateLabel', 'summary', 'accessLevel', 'createdAt', 'updatedAt']);
+      allow update: if isValidId(docId) && isAdmin() && isValidDocument(incoming()) &&
+        incoming().createdAt == existing().createdAt;
+      allow delete: if isValidId(docId) && isAdmin();
+    }
+
+    match /notifications/{notifId} {
+      allow get: if isValidId(notifId) && isSignedIn() && (existing().targetUserId == 'ALL' || existing().targetUserId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.targetUserId == 'ALL' || resource.data.targetUserId == request.auth.uid || isAdmin());
+      allow create: if isValidId(notifId) && isAdmin() && isValidNotification(incoming()) &&
+        incoming().keys().hasAll(['title', 'message', 'type', 'targetUserId', 'createdAt']) &&
+        incoming().keys().hasOnly(['title', 'message', 'type', 'targetUserId', 'createdAt']);
+      allow update, delete: if isValidId(notifId) && isAdmin();
+    }
+
+    match /audit_logs/{logId} {
+      allow get: if isValidId(logId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(logId) && isAdmin() && isValidAuditLog(incoming()) &&
+        incoming().actorId == request.auth.uid &&
+        incoming().keys().hasAll(['actorId', 'actorName', 'action', 'targetType', 'targetId', 'details', 'createdAt']) &&
+        incoming().keys().hasOnly(['actorId', 'actorName', 'action', 'targetType', 'targetId', 'details', 'createdAt']);
+      allow update, delete: if false;
+    }
+  }
+}
