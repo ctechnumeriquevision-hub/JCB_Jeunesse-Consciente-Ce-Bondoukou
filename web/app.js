@@ -58,6 +58,25 @@ const PROJECT_STATUSES = [
   ["REJETE", "Refusé"],
 ];
 
+const ASSETS = document.body.dataset.assets || "./assets";
+
+const JCB_ROLES = [
+  ["MEMBER", "Membre"],
+  ["SECTION_LEADER", "Responsable de section"],
+  ["TREASURER", "Trésorier"],
+  ["SECRETARY_GENERAL", "Secrétaire général"],
+  ["PRESIDENT", "Président"],
+  ["SUPER_ADMIN", "Super Admin"],
+];
+
+const MEMBER_STATUSES = [
+  ["PENDING", "En attente"],
+  ["ACTIVE", "Actif"],
+  ["REJECTED", "Refusé"],
+  ["SUSPENDED", "Suspendu"],
+  ["DISABLED", "Désactivé"],
+];
+
 const app = initializeApp(FIREBASE_CONFIG);
 const auth = getAuth(app);
 const db = getFirestore(app, DATABASE_ID);
@@ -69,6 +88,7 @@ const state = {
   hubSub: "news",
   adminSub: "overview",
   projectCategory: "",
+  memberSearch: "",
   user: null,
   isAdmin: false,
   profile: null,
@@ -126,11 +146,15 @@ function defaultEmblemSvg() {
 function renderLogoInto(container, overrideUrl = null, animate = false) {
   if (!container) return;
   const raw = overrideUrl !== null ? overrideUrl : state.branding?.logoDataUrl;
-  const url = isSafeLogoUrl(raw) ? raw : "";
+  const url = isSafeLogoUrl(raw) ? raw : `${ASSETS}/img_jcb_emblem.jpg`;
   const animClass = animate ? "logo-animate" : "";
-  container.innerHTML = url
-    ? `<img src="${esc(url)}" alt="Logo JCB Bondoukou" class="${animClass}" />`
-    : `<div class="${animClass}" style="width:100%;height:100%">${defaultEmblemSvg()}</div>`;
+  container.innerHTML = `<img src="${esc(url)}" alt="Logo JCB Bondoukou" class="${animClass}" />`;
+  const img = container.querySelector("img");
+  if (img) {
+    img.addEventListener("error", () => {
+      container.innerHTML = `<div class="${animClass}" style="width:100%;height:100%">${defaultEmblemSvg()}</div>`;
+    }, { once: true });
+  }
 }
 
 function showToast(msg) {
@@ -420,19 +444,23 @@ function renderHome() {
   const actor = state.profile ? `${state.profile.prenoms} ${state.profile.nom}`.trim() : state.user?.displayName;
   return `
     <section class="hero">
-      <div class="eyebrow">Jeunesse Consciente de Bondoukou</div>
-      <h2>La jeunesse en maturité</h2>
-      <p>
-        ${actor
-          ? `Bienvenue, <strong>${esc(actor)}</strong>. Retrouvez vos actualités officielles, vos cotisations, vos projets collaboratifs et votre carte numérique synchronisés en temps réel.`
-          : `Plateforme officielle d'organisation, de collaboration et de suivi des initiatives de la jeunesse de Bondoukou et du Gontougo.`}
-      </p>
-      <div class="hero-actions">
-        ${state.user
-          ? `<button class="btn btn-gold" data-go="profile">Ma carte membre</button>`
-          : `<button class="btn btn-gold" id="heroJoinBtn">Rejoindre la JCB</button>`}
-        <button class="btn btn-ghost-light" data-go="hub">Actualités & Bureau</button>
-        <button class="btn btn-ghost-light" data-go="projects">Initiatives</button>
+      <img class="hero-bg-img" src="${esc(ASSETS)}/img_jcb_hero.jpg" alt="Jeunesse Consciente de Bondoukou" />
+      <div class="hero-scrim"></div>
+      <div class="hero-content">
+        <div class="eyebrow">Jeunesse Consciente de Bondoukou</div>
+        <h2>La jeunesse en maturité</h2>
+        <p>
+          ${actor
+            ? `Bienvenue, <strong>${esc(actor)}</strong>. Retrouvez vos actualités officielles, vos cotisations, vos projets collaboratifs et votre carte numérique synchronisés en temps réel.`
+            : `Plateforme officielle d'organisation, de collaboration et de suivi des initiatives de la jeunesse de Bondoukou et du Gontougo.`}
+        </p>
+        <div class="hero-actions">
+          ${state.user
+            ? `<button class="btn btn-gold" data-go="profile">Ma carte membre</button>`
+            : `<button class="btn btn-gold" id="heroJoinBtn">Rejoindre la JCB</button>`}
+          <button class="btn btn-ghost-light" data-go="hub">Actualités & Bureau</button>
+          <button class="btn btn-ghost-light" data-go="projects">Initiatives</button>
+        </div>
       </div>
     </section>
 
@@ -448,11 +476,14 @@ function renderHome() {
 
     <section class="grid grid-2">
       <div class="card stack">
+        <img class="card-banner" src="${esc(ASSETS)}/img_jcb_community.jpg" alt="Organisation et vie communautaire JCB" />
         <span class="eyebrow">Organisation</span>
         <h3>Vision & Mission</h3>
         <p class="muted">Rassembler, former et responsabiliser la jeunesse de Bondoukou autour de projets durables, transparents et solidaires, dans le respect des statuts de la JCB.</p>
+        <button class="btn btn-outline" data-go="hub" style="align-self:flex-start;">Découvrir la Vie JCB</button>
       </div>
       <div class="card stack">
+        <img class="card-banner" src="${esc(ASSETS)}/img_jcb_project_eco.jpg" alt="Initiatives et développement durable JCB" />
         <span class="eyebrow">Cotisation statutaire</span>
         <h3>200 FCFA / mois</h3>
         <p class="muted">Chaque versement est enregistré au statut « En attente » puis vérifié manuellement par la Trésorerie Générale avant génération du reçu officiel.</p>
@@ -732,6 +763,8 @@ function renderAdmin() {
     ["overview", "Aperçu"],
     ["branding", "Logo & Web"],
     ["requests", `Demandes (${pendingReqs.length})`],
+    ["members", `Membres (${state.allUsers.length})`],
+    ["board", `Bureau (${state.board.length})`],
     ["audit", "Audit"],
   ];
 
@@ -774,6 +807,14 @@ function renderAdmin() {
           <button class="btn btn-outline" id="resetLogoBtn" type="button">Emblème par défaut</button>
           <button class="btn btn-primary" id="applyLogoBtn" type="button" ${state.pendingLogoDataUrl ? "" : "disabled"}>Appliquer en temps réel</button>
         </div>
+        <div class="divider"></div>
+        <div class="field">
+          <label>URL publique de cet espace web (partagée avec l'application Android)</label>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <input type="url" id="webPortalUrlInput" value="${esc(state.branding?.webPortalUrl || "")}" placeholder="https://votre-site.github.io/..." style="flex:1;min-width:220px;" />
+            <button class="btn btn-primary" id="saveWebUrlBtn" type="button">Enregistrer</button>
+          </div>
+        </div>
       </div>
     `;
   } else if (state.adminSub === "requests") {
@@ -787,6 +828,71 @@ function renderAdmin() {
             <button class="btn btn-primary" data-req-approve="${esc(r.userId)}">Valider</button>
           </div>
         </div>`).join("");
+  } else if (state.adminSub === "members") {
+    const q = state.memberSearch.trim().toLowerCase();
+    const list = state.allUsers.filter((u) =>
+      !q ||
+      `${u.prenoms || ""} ${u.nom || ""} ${u.memberNumber || ""} ${u.commune || ""}`.toLowerCase().includes(q)
+    );
+    body = `
+      <div class="card">
+        <div class="field" style="margin-bottom:0;">
+          <label>Rechercher un membre</label>
+          <input id="memberSearchInput" value="${esc(state.memberSearch)}" placeholder="Nom, prénom, commune ou numéro JCB..." />
+        </div>
+      </div>
+      ${list.length === 0
+        ? `<div class="card muted">Aucun membre trouvé.</div>`
+        : list.map((u) => `
+          <div class="card stack" data-member-card="${esc(u.userId || u.id)}">
+            <div class="row-between">
+              <div>
+                <strong>${esc(u.prenoms)} ${esc(u.nom)}</strong>
+                <div class="muted">${esc(u.commune)} • ${esc(u.memberNumber || "Sans numéro")}</div>
+              </div>
+              <span class="badge ${u.status === "ACTIVE" ? "" : u.status === "PENDING" ? "warn" : "err"}">${esc(u.status)}</span>
+            </div>
+            <div class="grid grid-2">
+              <div class="field" style="margin-bottom:0;">
+                <label>Statut</label>
+                <select data-mstatus="${esc(u.userId || u.id)}">
+                  ${MEMBER_STATUSES.map(([k, l]) => `<option value="${k}" ${u.status === k ? "selected" : ""}>${l}</option>`).join("")}
+                </select>
+              </div>
+              <div class="field" style="margin-bottom:0;">
+                <label>Rôle</label>
+                <select data-mrole="${esc(u.userId || u.id)}">
+                  ${JCB_ROLES.map(([k, l]) => `<option value="${k}" ${u.role === k ? "selected" : ""}>${l}</option>`).join("")}
+                </select>
+              </div>
+            </div>
+            <button class="btn btn-primary" data-msave="${esc(u.userId || u.id)}" style="align-self:flex-start;">Mettre à jour</button>
+          </div>`).join("")}
+    `;
+  } else if (state.adminSub === "board") {
+    body = `
+      <div class="card stack">
+        <h3>Ajouter un membre du Bureau Exécutif</h3>
+        <form id="boardForm" class="stack">
+          <div class="grid grid-2">
+            <div class="field"><label>Nom complet *</label><input name="fullName" required minlength="2" /></div>
+            <div class="field"><label>Fonction / Poste *</label><input name="position" placeholder="Ex: Vice-président" required minlength="2" /></div>
+            <div class="field"><label>Commission</label><input name="commission" placeholder="Ex: Finances & Cotisations" /></div>
+            <div class="field"><label>Mandat</label><input name="mandatePeriod" value="2025-2027" /></div>
+          </div>
+          <div class="field"><label>Biographie courte</label><textarea name="bio" rows="2"></textarea></div>
+          <button class="btn btn-primary" type="submit" style="align-self:flex-start;">Ajouter au Bureau</button>
+        </form>
+      </div>
+      ${state.board.length === 0
+        ? `<div class="card muted">Aucun membre du Bureau Exécutif enregistré.</div>`
+        : state.board.map((m) => `
+          <div class="card stack">
+            <div class="row-between"><h3>${esc(m.position)}</h3><span class="badge gold">${esc(m.mandatePeriod)}</span></div>
+            <div><strong>${esc(m.fullName)}</strong> — <span class="muted">${esc(m.commission)}</span></div>
+            <p class="muted">${esc(m.bio)}</p>
+          </div>`).join("")}
+    `;
   } else {
     body = state.auditLogs.length === 0
       ? `<div class="card muted">Journal d'audit vide.</div>`
@@ -1045,6 +1151,65 @@ function render() {
       await setDoc(doc(db, "public_config", "branding"), payload);
       state.pendingLogoDataUrl = null;
       showToast("Emblème officiel restauré.");
+    });
+  }
+  const saveWebUrlBtn = document.getElementById("saveWebUrlBtn");
+  if (saveWebUrlBtn) {
+    saveWebUrlBtn.addEventListener("click", async () => {
+      const val = document.getElementById("webPortalUrlInput").value.trim();
+      if (val && !val.startsWith("https://")) return showToast("L'URL doit commencer par https://");
+      const payload = {
+        logoVersion: state.branding?.logoVersion ?? 0,
+        updatedBy: state.user.displayName || "Admin JCB",
+        updatedAt: serverTimestamp(),
+      };
+      if (state.branding?.logoDataUrl) payload.logoDataUrl = state.branding.logoDataUrl;
+      if (val) payload.webPortalUrl = val;
+      await setDoc(doc(db, "public_config", "branding"), payload);
+      showToast("URL du portail web enregistrée.");
+    });
+  }
+
+  // Admin Members search & update
+  const memberSearchInput = document.getElementById("memberSearchInput");
+  if (memberSearchInput) {
+    memberSearchInput.addEventListener("input", () => {
+      const pos = memberSearchInput.selectionStart;
+      state.memberSearch = memberSearchInput.value;
+      render();
+      const el = document.getElementById("memberSearchInput");
+      if (el) { el.focus(); el.setSelectionRange(pos, pos); }
+    });
+  }
+  main.querySelectorAll("[data-msave]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const uid = btn.dataset.msave;
+      const status = main.querySelector(`[data-mstatus="${uid}"]`).value;
+      const role = main.querySelector(`[data-mrole="${uid}"]`).value;
+      await updateDoc(doc(db, "users", uid), { status, role, updatedAt: serverTimestamp() });
+      await syncPublicStats();
+      showToast("Profil membre mis à jour.");
+    });
+  });
+
+  // Admin Executive Board create
+  const boardForm = document.getElementById("boardForm");
+  if (boardForm) {
+    boardForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const fd = new FormData(boardForm);
+      await addDoc(collection(db, "executive_board"), {
+        fullName: String(fd.get("fullName")).trim(),
+        position: String(fd.get("position")).trim(),
+        commission: String(fd.get("commission") || "").trim(),
+        mandatePeriod: String(fd.get("mandatePeriod") || "2025-2027").trim(),
+        bio: String(fd.get("bio") || "").trim(),
+        orderIndex: state.board.length + 1,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      boardForm.reset();
+      showToast("Membre ajouté au Bureau Exécutif.");
     });
   }
 }

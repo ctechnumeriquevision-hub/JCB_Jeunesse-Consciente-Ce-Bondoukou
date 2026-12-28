@@ -7,8 +7,17 @@ Ce dossier `web/` contient l'espace web complet de la **JCB – Jeunesse Conscie
 - **Compteurs en temps réel** (`/public_stats/summary`) et mode nuit/jour adaptatif.
 - **Mêmes écrans** : Accueil, Vie JCB (Actualités, Activités, Sections, Documents, Bureau), Projets, Cotisations (200 FCFA / mois), Profil & Carte numérique QR, Administration.
 
+## Prévisualiser en local sur votre ordinateur
+Comme ce projet AI Studio cible Android, l'émulateur intégré n'affiche que l'application mobile. Pour prévisualiser le portail web :
+1. Exportez/téléchargez le projet et ouvrez un terminal dans le dossier racine.
+2. Lancez :
+   ```bash
+   python3 -m http.server 8000
+   ```
+3. Ouvrez `http://localhost:8000` dans votre navigateur (`localhost` est déjà autorisé par défaut pour tester la connexion Google).
+
 ## Déploiement sur GitHub Pages (recommandé si votre code est sur GitHub)
-Un fichier `index.html` (et `.nojekyll`) est placé à la racine du dépôt et charge directement `web/styles.css` et `web/app.js` pour éviter toute erreur 404.
+Un fichier `index.html` (et `.nojekyll`) est placé à la racine du dépôt et charge directement `web/styles.css`, `web/app.js` et `web/assets/` pour éviter toute erreur 404.
 1. Poussez les dernières modifications sur votre dépôt GitHub.
 2. Sur GitHub, ouvrez **Settings → Pages → Build and deployment**.
 3. Choisissez **Deploy from a branch**, branche `main`, dossier **`/ (root)`**, puis cliquez sur **Save**.
