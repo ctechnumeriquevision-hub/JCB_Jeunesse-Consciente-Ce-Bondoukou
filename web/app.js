@@ -346,10 +346,10 @@ function formatAuthError(e) {
     return "La connexion E-mail / Mot de passe n'est pas encore activée. Activez-la dans la console Firebase → Authentication → Sign-in method → Email/Password.";
   }
   if (code === "auth/invalid-credential" || code === "auth/wrong-password" || code === "auth/user-not-found") {
-    return "Adresse e-mail ou mot de passe incorrect.";
+    return "Adresse e-mail ou mot de passe incorrect. Si ce compte a été créé via Google sur Android, utilisez « Mot de passe oublié » pour définir un mot de passe web.";
   }
   if (code === "auth/email-already-in-use") {
-    return "Cette adresse e-mail est déjà utilisée. Passez sur l'onglet Connexion.";
+    return "Cette adresse e-mail possède déjà un compte (par ex. via Google sur Android). Utilisez l'onglet « Connexion » ou « Mot de passe oublié » pour définir un mot de passe.";
   }
   if (code === "auth/weak-password") {
     return "Le mot de passe doit contenir au moins 6 caractères.";
@@ -804,6 +804,9 @@ function renderProfile() {
   }
 
   const p = state.profile;
+  if (state.authBusy && !p) {
+    return `<div class="card stack" style="text-align:center;padding:32px;"><h3>Création de votre profil membre…</h3><p class="muted">Enregistrement dans la base partagée JCB.</p></div>`;
+  }
   if (!p && !state.isAdmin) {
     return `
       <div class="card stack">
