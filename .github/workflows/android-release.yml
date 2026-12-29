@@ -53,6 +53,15 @@ jobs:
         run: |
           if [ -f app/google-services.json ]; then
             echo "Using app/google-services.json from repository."
+          elif [ -f google-services.json ]; then
+            cp google-services.json app/google-services.json
+            echo "Using google-services.json from repository root."
+          elif [ -f service.json ]; then
+            cp service.json app/google-services.json
+            echo "Using service.json from repository root."
+          elif [ -f app/service.json ]; then
+            cp app/service.json app/google-services.json
+            echo "Using app/service.json from repository."
           elif [ -n "$GOOGLE_SERVICES_JSON_BASE64" ]; then
             printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" | tr -d '\r\n ' | base64 --decode > app/google-services.json
             echo "Restored app/google-services.json from GOOGLE_SERVICES_JSON_BASE64 secret."
@@ -91,6 +100,12 @@ jobs:
                 -validity 10000 \
                 -dname "CN=Android Debug,O=JCB Bondoukou,C=CI"
             fi
+          fi
+
+      - name: Accept Android SDK licenses
+        run: |
+          if [ -n "${ANDROID_HOME:-}" ] && [ -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
           fi
 
       - name: Grant execute permission to gradlew
