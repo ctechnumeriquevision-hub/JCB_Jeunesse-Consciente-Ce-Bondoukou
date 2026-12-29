@@ -80,6 +80,7 @@ import com.example.ui.theme.JcbThemeTokens
 fun ProfileAndCardScreen(
     profile: MemberProfile?,
     authEmail: String?,
+    isEmailVerified: Boolean = true,
     isAdmin: Boolean,
     sections: List<Section>,
     notifications: List<NotificationItem>,
@@ -87,6 +88,8 @@ fun ProfileAndCardScreen(
     myProjects: List<ProjectInitiative> = emptyList(),
     availableUpdate: AppUpdateInfo? = null,
     isCheckingUpdate: Boolean = false,
+    onResendVerificationEmail: () -> Unit = {},
+    onCheckVerificationEmail: () -> Unit = {},
     onCheckForUpdate: () -> Unit = {},
     onDownloadUpdate: (AppUpdateInfo) -> Unit = {},
     onSubmitProjectRequest: (title: String, authorPhone: String?, desc: String, cat: ProjectCategory, locality: String, objectives: String, results: String, needs: String, submitNow: Boolean) -> Unit = { _, _, _, _, _, _, _, _, _ -> },
@@ -122,6 +125,51 @@ fun ProfileAndCardScreen(
                 eyebrow = "Espace personnel",
                 title = "Carte & Profil Membre"
             )
+        }
+
+        if (!isEmailVerified) {
+            item {
+                Card(
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "Adresse e-mail non vérifiée (${authEmail.orEmpty()})",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onTertiaryContainer
+                        )
+                        Text(
+                            text = "Ouvrez le lien reçu dans votre boîte mail pour valider définitivement votre compte (et vos accès vérifiés).",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onTertiaryContainer
+                        )
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Button(
+                                onClick = onResendVerificationEmail,
+                                shape = RoundedCornerShape(999.dp),
+                                modifier = Modifier.weight(1f).testTag("resend_verification_btn")
+                            ) {
+                                Text("Renvoyer le lien", maxLines = 1)
+                            }
+                            OutlinedButton(
+                                onClick = onCheckVerificationEmail,
+                                shape = RoundedCornerShape(999.dp),
+                                modifier = Modifier.weight(1f).testTag("refresh_verification_btn")
+                            ) {
+                                Text("J'ai vérifié", maxLines = 1)
+                            }
+                        }
+                    }
+                }
+            }
         }
 
         // Digital member card with REAL scannable QR code (non-PII verification token)

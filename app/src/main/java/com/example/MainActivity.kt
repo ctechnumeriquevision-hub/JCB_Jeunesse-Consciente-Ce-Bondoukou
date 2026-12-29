@@ -55,7 +55,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import androidx.credentials.CredentialManager
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -71,6 +70,9 @@ import com.example.data.NewsItem
 import com.example.data.NewsStatus
 import com.example.data.PublicStats
 import com.example.data.UiState
+import com.example.data.formatFirebaseAuthError
+import com.example.data.reloadAndCheckEmailVerified
+import com.example.data.resendEmailVerification
 import com.example.data.signOutUser
 import com.example.ui.JcbViewModel
 import com.example.ui.components.JcbAnnouncementSlideBar
@@ -128,6 +130,7 @@ private fun JcbAppRoot() {
     var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
     var currentTab by remember { mutableStateOf(JcbTab.HOME) }
     var showAuthOverlay by remember { mutableStateOf(false) }
+    var isCreatingProfile by remember { mutableStateOf(false) }
 
     DisposableEffect(Unit) {
         val listener = FirebaseAuth.AuthStateListener { auth ->
@@ -237,10 +240,14 @@ private fun JcbAppRoot() {
             if (showAuthOverlay) {
                 BackHandler { showAuthOverlay = false }
                 Box(modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
-                    AuthScreen(onAuthSuccess = {
-                        currentUser = Firebase.auth.currentUser
-                        showAuthOverlay = false
-                    })
+                    AuthScreen(
+                        onAuthSuccess = {
+                            currentUser = Firebase.auth.currentUser
+                            showAuthOverlay = false
+                        },
+                        onRegistrationBusyChange = { isCreatingProfile = it },
+                        externalScope = appScope
+                    )
                 }
             } else {
                 val publicTabs = listOf(JcbTab.HOME, JcbTab.DUES, JcbTab.PROFILE)
@@ -305,7 +312,9 @@ private fun JcbAppRoot() {
                                 onAuthSuccess = {
                                     currentUser = Firebase.auth.currentUser
                                     currentTab = JcbTab.PROFILE
-                                }
+                                },
+                                onRegistrationBusyChange = { isCreatingProfile = it },
+                                externalScope = appScope
                             )
                         }
                     }
@@ -330,6 +339,7 @@ private fun JcbAppRoot() {
                 currentUserId = user.uid,
                 authEmail = user.email,
                 authDisplayName = user.displayName,
+                isCreatingProfile = isCreatingProfile,
                 currentTab = currentTab,
                 availableUpdate = availableUpdate,
                 isCheckingUpdate = isCheckingUpdate,
@@ -363,6 +373,7 @@ private fun AuthenticatedJcbWorkspace(
     currentUserId: String,
     authEmail: String?,
     authDisplayName: String?,
+    isCreatingProfile: Boolean,
     currentTab: JcbTab,
     availableUpdate: AppUpdateInfo?,
     isCheckingUpdate: Boolean,
@@ -375,8 +386,10 @@ private fun AuthenticatedJcbWorkspace(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val credentialManager = remember(context) { CredentialManager.create(context) }
     val snackbarHostState = remember { SnackbarHostState() }
+    var isEmailVerified by remember(currentUserId) {
+        mutableStateOf(Firebase.auth.currentUser?.isEmailVerified ?: false)
+    }
 
     val vm: JcbViewModel = viewModel(
         key = currentUserId,
@@ -519,7 +532,9 @@ private fun AuthenticatedJcbWorkspace(
                 is UiState.Error -> JcbErrorBox(pState.message)
                 is UiState.Success -> {
                     val needsOnboarding = pState.data == null && !isAdmin
-                    if (needsOnboarding && safeTab == JcbTab.PROFILE) {
+                    if (needsOnboarding && isCreatingProfile) {
+                        JcbLoadingBox("Création de votre profil membre…")
+                    } else if (needsOnboarding && safeTab == JcbTab.PROFILE) {
                         OnboardingScreen(
                             sections = sections,
                             isBusy = isBusy,
@@ -652,6 +667,7 @@ private fun AuthenticatedJcbWorkspace(
                             JcbTab.PROFILE -> ProfileAndCardScreen(
                                 profile = profile,
                                 authEmail = authEmail,
+                                isEmailVerified = isEmailVerified,
                                 isAdmin = isAdmin,
                                 sections = sections,
                                 notifications = notifs,
@@ -659,6 +675,34 @@ private fun AuthenticatedJcbWorkspace(
                                 myProjects = projects.filter { it.authorId == currentUserId },
                                 availableUpdate = availableUpdate,
                                 isCheckingUpdate = isCheckingUpdate,
+                                onResendVerificationEmail = {
+                                    scope.launch {
+                                        val res = resendEmailVerification()
+                                        snackbarHostState.showSnackbar(
+                                            res.fold(
+                                                onSuccess = { "E-mail de vérification renvoyé." },
+                                                onFailure = { formatFirebaseAuthError(it) }
+                                            )
+                                        )
+                                    }
+                                },
+                                onCheckVerificationEmail = {
+                                    scope.launch {
+                                        val res = reloadAndCheckEmailVerified()
+                                        res.fold(
+                                            onSuccess = { verified ->
+                                                isEmailVerified = verified
+                                                if (verified) vm.refreshAdminStatus()
+                                                snackbarHostState.showSnackbar(
+                                                    if (verified) "E-mail vérifié ! Accès actualisés." else "E-mail pas encore vérifié."
+                                                )
+                                            },
+                                            onFailure = {
+                                                snackbarHostState.showSnackbar(formatFirebaseAuthError(it))
+                                            }
+                                        )
+                                    }
+                                },
                                 onCheckForUpdate = {
                                     onCheckForUpdate { msg ->
                                         scope.launch { snackbarHostState.showSnackbar(msg) }
@@ -686,7 +730,7 @@ private fun AuthenticatedJcbWorkspace(
                                 onMarkNotificationRead = { vm.markNotificationRead(it) },
                                 onOpenAdmin = { showAdminScreen = true },
                                 onSignOut = {
-                                    signOutUser(credentialManager, scope, onSignOutComplete = onSignedOut)
+                                    signOutUser(scope, onSignOutComplete = onSignedOut)
                                 }
                             )
                         }

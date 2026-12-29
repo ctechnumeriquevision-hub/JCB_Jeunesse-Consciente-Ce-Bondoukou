@@ -14,7 +14,7 @@
     <string name="nav_dues">Cotisations</string>
     <string name="nav_profile">Profil</string>
     <string name="action_join_jcb">Rejoindre la JCB</string>
-    <string name="action_sign_in_google">Continuer avec Google</string>
+    <string name="action_sign_in_email">Se connecter</string>
     <string name="action_sign_out">Se déconnecter</string>
     <string name="action_submit">Soumettre</string>
     <string name="action_cancel">Annuler</string>

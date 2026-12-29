@@ -62,6 +62,10 @@ class JcbViewModel(
     val isBusy: StateFlow<Boolean> = _isBusy.asStateFlow()
 
     init {
+        refreshAdminStatus()
+    }
+
+    fun refreshAdminStatus() {
         viewModelScope.launch {
             _isAdmin.value = repository.checkIsAdmin(currentUserId)
             _adminChecked.value = true
