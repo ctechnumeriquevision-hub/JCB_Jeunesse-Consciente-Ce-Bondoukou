@@ -261,6 +261,17 @@ service cloud.firestore {
         isValidTimestampBound(data.updatedAt);
     }
 
+    function isValidAppUpdate(data) {
+      return data.versionCode is int && data.versionCode >= 1 && data.versionCode <= 1000000 &&
+        data.versionName is string && data.versionName.size() >= 1 && data.versionName.size() <= 40 &&
+        data.apkUrl is string && data.apkUrl.size() >= 10 && data.apkUrl.size() <= 500 &&
+        data.apkUrl.matches('^https://.+') &&
+        isOptString(data, 'releaseNotes', 1000) &&
+        (!('mandatory' in data) || data.mandatory is bool) &&
+        isOptString(data, 'updatedBy', 120) &&
+        isValidTimestampBound(data.updatedAt);
+    }
+
     // --- COLLECTIONS ---
 
     // Aggregate non-PII public counters for real-time display on the public home screen
@@ -273,13 +284,18 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // Real-time branding configuration (custom JCB logo & optional hosted web URL)
+    // Real-time branding configuration (custom JCB logo & optional hosted web URL) & Android APK update info
     match /public_config/{configId} {
-      allow get: if configId == 'branding';
+      allow get: if configId in ['branding', 'app_update'];
       allow list: if false;
-      allow create, update: if configId == 'branding' && isAdmin() && isValidPublicBranding(incoming()) &&
-        incoming().keys().hasAll(['logoVersion', 'updatedAt']) &&
-        incoming().keys().hasOnly(['logoDataUrl', 'logoVersion', 'webPortalUrl', 'updatedBy', 'updatedAt']);
+      allow create, update: if isAdmin() && (
+        (configId == 'branding' && isValidPublicBranding(incoming()) &&
+          incoming().keys().hasAll(['logoVersion', 'updatedAt']) &&
+          incoming().keys().hasOnly(['logoDataUrl', 'logoVersion', 'webPortalUrl', 'updatedBy', 'updatedAt'])) ||
+        (configId == 'app_update' && isValidAppUpdate(incoming()) &&
+          incoming().keys().hasAll(['versionCode', 'versionName', 'apkUrl', 'updatedAt']) &&
+          incoming().keys().hasOnly(['versionCode', 'versionName', 'apkUrl', 'releaseNotes', 'mandatory', 'updatedBy', 'updatedAt']))
+      );
       allow delete: if false;
     }
 

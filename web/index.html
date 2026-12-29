@@ -19,7 +19,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Playfair+Display:wght@600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./styles.css?v=20261229i" />
+  <link rel="stylesheet" href="./styles.css?v=20261229j" />
 </head>
 <body data-assets="./assets">
   <div class="top-chrome" id="topChrome">
@@ -105,12 +105,15 @@
     </div>
     <div class="footer-bottom">
       <span>© 2026 Jeunesse Consciente de Bondoukou (JCB) — Tous droits réservés.</span>
-      <button type="button" class="btn btn-gold hidden" id="pwaInstallBtn" style="min-height:38px;padding:6px 14px;font-size:0.82rem;">Installer l'application web</button>
+      <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;">
+        <a id="footerApkLink" class="btn btn-outline" href="https://github.com/ctechnumeriquevision-hub/JCB_Jeunesse-Consciente-Ce-Bondoukou/releases/latest/download/JCB-Bondoukou.apk" target="_blank" rel="noopener" style="min-height:38px;padding:6px 14px;font-size:0.82rem;color:#FFFFFF;border-color:rgba(255,255,255,0.35);text-decoration:none;">Télécharger l'APK Android</a>
+        <button type="button" class="btn btn-gold hidden" id="pwaInstallBtn" style="min-height:38px;padding:6px 14px;font-size:0.82rem;">Installer l'application web</button>
+      </div>
     </div>
   </footer>
 
   <div class="toast hidden" id="toast" role="status" aria-live="polite"></div>
 
-  <script type="module" src="./app.js?v=20261229i"></script>
+  <script type="module" src="./app.js?v=20261229j"></script>
 </body>
 </html>

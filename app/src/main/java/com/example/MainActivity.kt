@@ -63,6 +63,8 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.compose.runtime.CompositionLocalProvider
 import com.example.data.AppBranding
+import com.example.data.AppUpdateChecker
+import com.example.data.AppUpdateInfo
 import com.example.data.JcbReferenceData
 import com.example.data.JcbRepository
 import com.example.data.NewsItem
@@ -72,10 +74,13 @@ import com.example.data.UiState
 import com.example.data.signOutUser
 import com.example.ui.JcbViewModel
 import com.example.ui.components.JcbAnnouncementSlideBar
+import com.example.ui.components.JcbAppUpdateBanner
+import com.example.ui.components.JcbAppUpdateDialog
 import com.example.ui.components.JcbErrorBox
 import com.example.ui.components.JcbLoadingBox
 import com.example.ui.components.JcbNewsDetailDialog
 import com.example.ui.components.LocalJcbBranding
+import kotlinx.coroutines.launch
 import com.example.ui.screens.AdminDashboardScreen
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.CommunityHubScreen
@@ -136,6 +141,62 @@ private fun JcbAppRoot() {
     }
 
     val user = currentUser
+    val appContext = LocalContext.current
+    val appScope = rememberCoroutineScope()
+    var firestoreUpdate by remember { mutableStateOf<AppUpdateInfo?>(null) }
+    var githubUpdate by remember { mutableStateOf<AppUpdateInfo?>(null) }
+    var isCheckingUpdate by remember { mutableStateOf(false) }
+    var dismissedUpdateCode by remember { mutableStateOf(0L) }
+    var activeUpdateDialog by remember { mutableStateOf<AppUpdateInfo?>(null) }
+
+    DisposableEffect(Unit) {
+        val databaseId = appContext.getString(R.string.firestore_database_id)
+        val db = FirebaseFirestore.getInstance(databaseId)
+        val updateReg = db.collection("public_config").document("app_update")
+            .addSnapshotListener { snap, _ ->
+                firestoreUpdate = if (snap != null && snap.exists()) {
+                    snap.toObject(AppUpdateInfo::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                } else {
+                    null
+                }
+            }
+        onDispose { updateReg.remove() }
+    }
+
+    LaunchedEffect(Unit) {
+        githubUpdate = AppUpdateChecker.fetchRemoteUpdate()
+    }
+
+    val availableUpdate = remember(firestoreUpdate, githubUpdate) {
+        AppUpdateChecker.selectNewestUpdate(
+            installedVersionCode = BuildConfig.VERSION_CODE.toLong(),
+            firestoreUpdate = firestoreUpdate,
+            githubUpdate = githubUpdate
+        )
+    }
+
+    val triggerManualUpdateCheck: ((String) -> Unit) -> Unit = { onResult ->
+        if (!isCheckingUpdate) {
+            isCheckingUpdate = true
+            appScope.launch {
+                val remote = AppUpdateChecker.fetchRemoteUpdate()
+                githubUpdate = remote
+                val newest = AppUpdateChecker.selectNewestUpdate(
+                    installedVersionCode = BuildConfig.VERSION_CODE.toLong(),
+                    firestoreUpdate = firestoreUpdate,
+                    githubUpdate = remote
+                )
+                isCheckingUpdate = false
+                if (newest != null) {
+                    dismissedUpdateCode = 0L
+                    activeUpdateDialog = newest
+                } else {
+                    onResult("Votre application (v${BuildConfig.VERSION_NAME}) est déjà à jour.")
+                }
+            }
+        }
+    }
+
     if (user == null) {
         val context = LocalContext.current
         var publicStats by remember { mutableStateOf<PublicStats?>(null) }
@@ -192,10 +253,20 @@ private fun JcbAppRoot() {
                     onSelectTab = { currentTab = it },
                     snackbarHostState = remember { SnackbarHostState() },
                     topBar = {
-                        JcbAnnouncementSlideBar(
-                            items = publicSlideItems,
-                            onSelectNews = { selectedSlideNews = it }
-                        )
+                        androidx.compose.foundation.layout.Column {
+                            JcbAnnouncementSlideBar(
+                                items = publicSlideItems,
+                                onSelectNews = { selectedSlideNews = it }
+                            )
+                            val upd = availableUpdate
+                            if (upd != null && (upd.mandatory || dismissedUpdateCode != upd.versionCode)) {
+                                JcbAppUpdateBanner(
+                                    updateInfo = upd,
+                                    onOpenDetails = { activeUpdateDialog = upd },
+                                    onDismiss = { dismissedUpdateCode = upd.versionCode }
+                                )
+                            }
+                        }
                     }
                 ) { innerPadding ->
                     Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
@@ -260,6 +331,12 @@ private fun JcbAppRoot() {
                 authEmail = user.email,
                 authDisplayName = user.displayName,
                 currentTab = currentTab,
+                availableUpdate = availableUpdate,
+                isCheckingUpdate = isCheckingUpdate,
+                dismissedUpdateCode = dismissedUpdateCode,
+                onDismissUpdateBanner = { dismissedUpdateCode = it },
+                onOpenUpdateDialog = { activeUpdateDialog = it },
+                onCheckForUpdate = triggerManualUpdateCheck,
                 onSelectTab = { currentTab = it },
                 onSignedOut = {
                     currentUser = null
@@ -267,6 +344,17 @@ private fun JcbAppRoot() {
                 }
             )
         }
+    }
+
+    activeUpdateDialog?.let { upd ->
+        JcbAppUpdateDialog(
+            updateInfo = upd,
+            onDownloadClick = {
+                AppUpdateChecker.openApkDownload(appContext, upd.apkUrl)
+                if (!upd.mandatory) activeUpdateDialog = null
+            },
+            onDismiss = { activeUpdateDialog = null }
+        )
     }
 }
 
@@ -276,6 +364,12 @@ private fun AuthenticatedJcbWorkspace(
     authEmail: String?,
     authDisplayName: String?,
     currentTab: JcbTab,
+    availableUpdate: AppUpdateInfo?,
+    isCheckingUpdate: Boolean,
+    dismissedUpdateCode: Long,
+    onDismissUpdateBanner: (Long) -> Unit,
+    onOpenUpdateDialog: (AppUpdateInfo) -> Unit,
+    onCheckForUpdate: ((String) -> Unit) -> Unit,
     onSelectTab: (JcbTab) -> Unit,
     onSignedOut: () -> Unit
 ) {
@@ -404,10 +498,19 @@ private fun AuthenticatedJcbWorkspace(
         onSelectTab = onSelectTab,
         snackbarHostState = snackbarHostState,
         topBar = {
-            JcbAnnouncementSlideBar(
-                items = publishedSlideNews,
-                onSelectNews = { selectedSlideNews = it }
-            )
+            androidx.compose.foundation.layout.Column {
+                JcbAnnouncementSlideBar(
+                    items = publishedSlideNews,
+                    onSelectNews = { selectedSlideNews = it }
+                )
+                if (availableUpdate != null && (availableUpdate.mandatory || dismissedUpdateCode != availableUpdate.versionCode)) {
+                    JcbAppUpdateBanner(
+                        updateInfo = availableUpdate,
+                        onOpenDetails = { onOpenUpdateDialog(availableUpdate) },
+                        onDismiss = { onDismissUpdateBanner(availableUpdate.versionCode) }
+                    )
+                }
+            }
         }
     ) { innerPadding ->
         Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
@@ -554,6 +657,14 @@ private fun AuthenticatedJcbWorkspace(
                                 notifications = notifs,
                                 readNotifIds = readNotifIds,
                                 myProjects = projects.filter { it.authorId == currentUserId },
+                                availableUpdate = availableUpdate,
+                                isCheckingUpdate = isCheckingUpdate,
+                                onCheckForUpdate = {
+                                    onCheckForUpdate { msg ->
+                                        scope.launch { snackbarHostState.showSnackbar(msg) }
+                                    }
+                                },
+                                onDownloadUpdate = { onOpenUpdateDialog(it) },
                                 onSubmitProjectRequest = { t, phone, d, cat, loc, obj, res, needs, submit ->
                                     vm.createProject(
                                         authorName = actorName,

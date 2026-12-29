@@ -168,6 +168,8 @@ const state = {
   tickerIndex: 0,
   tickerPaused: false,
   tickerKey: "",
+  appUpdate: null,
+  githubVersion: null,
 };
 
 // Helpers
@@ -262,6 +264,28 @@ onSnapshot(doc(db, "public_stats", "summary"), (snap) => {
 }, (err) => {
   console.warn("Public stats listener error:", err);
 });
+
+const DEFAULT_APK_URL = "https://github.com/ctechnumeriquevision-hub/JCB_Jeunesse-Consciente-Ce-Bondoukou/releases/latest/download/JCB-Bondoukou.apk";
+
+onSnapshot(doc(db, "public_config", "app_update"), (snap) => {
+  state.appUpdate = snap.exists() ? snap.data() : null;
+  syncFooter();
+  if (state.tab === "admin") render();
+}, (err) => {
+  console.warn("App update listener error:", err);
+});
+
+(async () => {
+  try {
+    const versionUrl = document.body.dataset.assets === "./assets" ? "../version.json" : "./version.json";
+    const resp = await fetch(`${versionUrl}?t=${Date.now()}`);
+    if (resp.ok) {
+      state.githubVersion = await resp.json();
+      syncFooter();
+      if (state.tab === "admin") render();
+    }
+  } catch {}
+})();
 
 function onDbError(label) {
   return (err) => {
@@ -414,6 +438,16 @@ function syncFooter() {
   const installBtn = document.getElementById("pwaInstallBtn");
   if (installBtn) {
     installBtn.classList.toggle("hidden", !state.deferredInstallPrompt);
+  }
+  const apkLink = document.getElementById("footerApkLink");
+  if (apkLink) {
+    const activeUpd = state.appUpdate || state.githubVersion;
+    const url = activeUpd?.apkUrl && String(activeUpd.apkUrl).startsWith("https://")
+      ? activeUpd.apkUrl
+      : DEFAULT_APK_URL;
+    apkLink.href = url;
+    const vLabel = activeUpd?.versionName ? ` (v${activeUpd.versionName})` : "";
+    apkLink.textContent = `Télécharger l'APK Android${vLabel}`;
   }
 }
 
@@ -1742,6 +1776,45 @@ function renderAdmin() {
           </div>
         </div>
       </div>
+      <div class="card stack">
+        <div class="row-between">
+          <h3>Mise à jour APK Android (GitHub)</h3>
+          <span class="badge gold">
+            ${state.appUpdate?.versionName ? `Diffusée : v${esc(state.appUpdate.versionName)} (#${esc(state.appUpdate.versionCode)})` : (state.githubVersion?.versionName ? `GitHub : v${esc(state.githubVersion.versionName)} (#${esc(state.githubVersion.versionCode)})` : "Non publiée")}
+          </span>
+        </div>
+        <p class="muted">
+          À chaque nouvelle version poussée sur GitHub, GitHub Actions génère automatiquement l'APK dans les Releases. Publiez la version ici pour alerter instantanément tous les utilisateurs Android dans l'application.
+        </p>
+        <form id="appUpdateForm" class="stack">
+          <div class="grid grid-2">
+            <div class="field" style="margin-bottom:0;">
+              <label>Numéro de build (versionCode) *</label>
+              <input name="versionCode" type="number" min="1" required value="${esc(state.appUpdate?.versionCode || state.githubVersion?.versionCode || 2)}" />
+            </div>
+            <div class="field" style="margin-bottom:0;">
+              <label>Nom de version (versionName) *</label>
+              <input name="versionName" required placeholder="Ex : 1.2.0" value="${esc(state.appUpdate?.versionName || state.githubVersion?.versionName || "1.1.0")}" />
+            </div>
+          </div>
+          <div class="field" style="margin-bottom:0;">
+            <label>Lien HTTPS de téléchargement de l'APK *</label>
+            <input name="apkUrl" type="url" required placeholder="https://github.com/.../JCB-Bondoukou.apk" value="${esc(state.appUpdate?.apkUrl || state.githubVersion?.apkUrl || DEFAULT_APK_URL)}" />
+          </div>
+          <div class="field" style="margin-bottom:0;">
+            <label>Notes de mise à jour (affichées aux membres)</label>
+            <textarea name="releaseNotes" rows="2" maxlength="1000" placeholder="Nouveautés, améliorations et corrections…">${esc(state.appUpdate?.releaseNotes || state.githubVersion?.releaseNotes || "")}</textarea>
+          </div>
+          <label style="display:flex;align-items:center;gap:8px;font-size:0.86rem;cursor:pointer;">
+            <input type="checkbox" name="mandatory" ${state.appUpdate?.mandatory ? "checked" : ""} style="width:auto;" />
+            <span>Rendre cette mise à jour obligatoire</span>
+          </label>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button type="submit" class="btn btn-primary">Notifier tous les utilisateurs Android</button>
+            ${state.githubVersion ? `<button type="button" class="btn btn-outline" id="fillFromGithubBtn">Charger version.json (v${esc(state.githubVersion.versionName)})</button>` : ""}
+          </div>
+        </form>
+      </div>
     `;
   } else if (state.adminSub === "requests") {
     body = pendingReqs.length === 0
@@ -2341,6 +2414,51 @@ function render() {
         await setDoc(doc(db, "public_config", "branding"), payload);
         showToast("URL du portail web enregistrée.");
       } catch (err) { showActionErr("url web", err); }
+    });
+  }
+
+  // Admin Android APK Update publishing
+  const fillGhBtn = document.getElementById("fillFromGithubBtn");
+  if (fillGhBtn && state.githubVersion) {
+    fillGhBtn.addEventListener("click", () => {
+      const f = document.getElementById("appUpdateForm");
+      if (!f) return;
+      f.elements.versionCode.value = String(state.githubVersion.versionCode || 2);
+      f.elements.versionName.value = String(state.githubVersion.versionName || "1.1.0");
+      f.elements.apkUrl.value = String(state.githubVersion.apkUrl || DEFAULT_APK_URL);
+      f.elements.releaseNotes.value = String(state.githubVersion.releaseNotes || "");
+      f.elements.mandatory.checked = Boolean(state.githubVersion.mandatory);
+      showToast("Informations chargées depuis version.json.");
+    });
+  }
+  const appUpdateForm = document.getElementById("appUpdateForm");
+  if (appUpdateForm) {
+    appUpdateForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const fd = new FormData(appUpdateForm);
+      const versionCode = Math.max(1, Math.round(Number(fd.get("versionCode") || 1)));
+      const versionName = String(fd.get("versionName") || "").trim();
+      const apkUrl = String(fd.get("apkUrl") || "").trim();
+      const releaseNotes = String(fd.get("releaseNotes") || "").trim();
+      const mandatory = Boolean(fd.get("mandatory"));
+      if (!apkUrl.startsWith("https://")) {
+        return showToast("L'URL de l'APK doit commencer par https://");
+      }
+      const payload = {
+        versionCode,
+        versionName: versionName.slice(0, 40),
+        apkUrl: apkUrl.slice(0, 500),
+        mandatory,
+        updatedBy: (state.profile ? `${state.profile.prenoms} ${state.profile.nom}`.trim() : (state.user?.displayName || "Admin JCB")).slice(0, 120),
+        updatedAt: serverTimestamp(),
+      };
+      if (releaseNotes) payload.releaseNotes = releaseNotes.slice(0, 1000);
+      try {
+        await setDoc(doc(db, "public_config", "app_update"), payload);
+        showToast(`Mise à jour APK v${versionName} diffusée à tous les utilisateurs !`);
+      } catch (err) {
+        showActionErr("mise à jour APK", err);
+      }
     });
   }
 

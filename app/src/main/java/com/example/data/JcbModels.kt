@@ -426,6 +426,22 @@ data class AppBranding(
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
 
+@Keep
+@IgnoreExtraProperties
+data class AppUpdateInfo(
+    @DocumentId val id: String = "",
+    val versionCode: Long = 0L,
+    val versionName: String = "",
+    val apkUrl: String = "",
+    val releaseNotes: String? = null,
+    val mandatory: Boolean = false,
+    val updatedBy: String? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    val isValidHttpsApk: Boolean
+        get() = apkUrl.startsWith("https://") && versionCode > 0L && versionName.isNotBlank()
+}
+
 sealed interface UiState<out T> {
     data object Loading : UiState<Nothing>
     data class Success<T>(val data: T) : UiState<T>

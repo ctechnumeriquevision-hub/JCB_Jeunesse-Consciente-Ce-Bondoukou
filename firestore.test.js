@@ -430,6 +430,40 @@ test("Public branding config: unauth get allowed, list/non-admin write denied, v
   await assertFails(adminDb.collection("public_config").doc("branding").delete());
 });
 
+test("Public app_update config: unauth get allowed, non-admin write denied, requires https APK URL", async () => {
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID, {
+    email: ADMIN_EMAIL,
+    email_verified: true,
+  }).firestore();
+  const ts = pastDate();
+
+  await assertSucceeds(
+    adminDb.collection("public_config").doc("app_update").set({
+      versionCode: 2,
+      versionName: "1.1.0",
+      apkUrl: "https://github.com/ctechnumeriquevision-hub/JCB_Jeunesse-Consciente-Ce-Bondoukou/releases/latest/download/JCB-Bondoukou.apk",
+      releaseNotes: "Nouvelle version avec barre d'annonces fixe.",
+      mandatory: false,
+      updatedBy: "Admin JCB",
+      updatedAt: ts,
+    })
+  );
+
+  await assertSucceeds(unauthDb.collection("public_config").doc("app_update").get());
+  await assertFails(aliceDb.collection("public_config").doc("app_update").update({
+    versionCode: 99,
+    updatedAt: pastDate(1000),
+  }));
+  await assertFails(adminDb.collection("public_config").doc("app_update").set({
+    versionCode: 3,
+    versionName: "1.2.0",
+    apkUrl: "http://insecure.example.com/app.apk",
+    updatedAt: pastDate(1000),
+  }));
+});
+
 test("Official JCB governance roles: admin assigns valid roles; invalid roles rejected", async () => {
   const adminDb = testEnv.authenticatedContext(ADMIN_UID, {
     email: ADMIN_EMAIL,

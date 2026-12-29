@@ -29,6 +29,7 @@ import androidx.compose.material.icons.outlined.Gavel
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.PrivacyTip
 import androidx.compose.material.icons.outlined.RocketLaunch
+import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -55,6 +56,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import com.example.BuildConfig
+import com.example.data.AppUpdateInfo
 import com.example.data.JcbReferenceData
 import com.example.data.MemberProfile
 import com.example.data.MemberStatus
@@ -79,6 +82,10 @@ fun ProfileAndCardScreen(
     notifications: List<NotificationItem>,
     readNotifIds: Set<String>,
     myProjects: List<ProjectInitiative> = emptyList(),
+    availableUpdate: AppUpdateInfo? = null,
+    isCheckingUpdate: Boolean = false,
+    onCheckForUpdate: () -> Unit = {},
+    onDownloadUpdate: (AppUpdateInfo) -> Unit = {},
     onSubmitProjectRequest: (title: String, authorPhone: String?, desc: String, cat: ProjectCategory, locality: String, objectives: String, results: String, needs: String, submitNow: Boolean) -> Unit = { _, _, _, _, _, _, _, _, _ -> },
     onUpdateProfile: (nom: String, prenoms: String, tel: String, commune: String, notifEnabled: Boolean) -> Unit,
     onMarkNotificationRead: (String) -> Unit,
@@ -420,6 +427,68 @@ fun ProfileAndCardScreen(
                     MenuLinkRow(Icons.AutoMirrored.Outlined.HelpOutline, "Aide & FAQ") {
                         infoDialogTitle = "Aide & Guide rapide"
                         infoDialogBody = "• Adhésion : validée par le Secrétariat Général après inscription.\n• Cotisations (200 FCFA/mois) : confirmées manuellement par la Trésorerie.\n• Projets : soumettez une initiative et suivez les 6 étapes.\n• Notifications push FCM / Cloud Storage : nécessitent une activation manuelle complémentaire dans la console Firebase."
+                    }
+                }
+            }
+        }
+
+        // App version & APK update checker
+        item {
+            Card(
+                shape = RoundedCornerShape(18.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(18.dp))
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Outlined.SystemUpdate, contentDescription = null, tint = ext.accentIcon)
+                            Spacer(Modifier.width(8.dp))
+                            Text("Version & Mises à jour", style = MaterialTheme.typography.titleMedium, color = ext.headingColor)
+                        }
+                        JcbStatusBadge(
+                            "v${BuildConfig.VERSION_NAME} (#${BuildConfig.VERSION_CODE})",
+                            MaterialTheme.colorScheme.primaryContainer,
+                            MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                    }
+                    if (availableUpdate != null) {
+                        Text(
+                            "Nouvelle mise à jour disponible : v${availableUpdate.versionName} (build ${availableUpdate.versionCode}).",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Button(
+                            onClick = { onDownloadUpdate(availableUpdate) },
+                            shape = RoundedCornerShape(999.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("profile_download_update_btn")
+                        ) {
+                            Text("Télécharger la mise à jour APK")
+                        }
+                    } else {
+                        Text(
+                            "Vous utilisez la version installée v${BuildConfig.VERSION_NAME}. Les nouvelles versions publiées sur GitHub sont détectées automatiquement.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = onCheckForUpdate,
+                        enabled = !isCheckingUpdate,
+                        shape = RoundedCornerShape(999.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("profile_check_update_btn")
+                    ) {
+                        Text(if (isCheckingUpdate) "Vérification en cours…" else "Vérifier les mises à jour")
                     }
                 }
             }
