@@ -1,10 +1,11 @@
 import { initializeApp } from "https://www.gstatic.com/firebasejs/11.1.0/firebase-app.js";
 import {
   getAuth,
-  GoogleAuthProvider,
-  signInWithPopup,
-  signInWithRedirect,
-  getRedirectResult,
+  createUserWithEmailAndPassword,
+  signInWithEmailAndPassword,
+  sendPasswordResetEmail,
+  sendEmailVerification,
+  updateProfile,
   setPersistence,
   browserLocalPersistence,
   signOut,
@@ -84,10 +85,8 @@ const MEMBER_STATUSES = [
 const app = initializeApp(FIREBASE_CONFIG);
 const auth = getAuth(app);
 const db = getFirestore(app, DATABASE_ID);
-const googleProvider = new GoogleAuthProvider();
-googleProvider.setCustomParameters({ prompt: "select_account" });
 
-// Keep Google session persistent across reloads on the web portal
+// Keep session persistent across reloads on the web portal
 setPersistence(auth, browserLocalPersistence).catch(() => {});
 
 // State
@@ -95,9 +94,12 @@ const state = {
   tab: "home",
   hubSub: "news",
   adminSub: "overview",
+  authMode: "register",
   projectCategory: "",
   memberSearch: "",
   authError: "",
+  authSuccess: "",
+  authBusy: false,
   syncStatus: "connecting",
   user: null,
   isAdmin: false,
@@ -340,37 +342,40 @@ function attachPrivateListeners(user, isAdmin) {
 
 function formatAuthError(e) {
   const code = e?.code || "";
+  if (code === "auth/operation-not-allowed") {
+    return "La connexion E-mail / Mot de passe n'est pas encore activée. Activez-la dans la console Firebase → Authentication → Sign-in method → Email/Password.";
+  }
+  if (code === "auth/invalid-credential" || code === "auth/wrong-password" || code === "auth/user-not-found") {
+    return "Adresse e-mail ou mot de passe incorrect.";
+  }
+  if (code === "auth/email-already-in-use") {
+    return "Cette adresse e-mail est déjà utilisée. Passez sur l'onglet Connexion.";
+  }
+  if (code === "auth/weak-password") {
+    return "Le mot de passe doit contenir au moins 6 caractères.";
+  }
+  if (code === "auth/invalid-email") {
+    return "Veuillez saisir une adresse e-mail valide.";
+  }
+  if (code === "auth/too-many-requests") {
+    return "Trop de tentatives. Patientez quelques instants puis réessayez.";
+  }
   if (code === "auth/unauthorized-domain") {
     return `Domaine non autorisé (${window.location.hostname}). Ajoutez-le dans Firebase Authentication → Settings → Authorized domains.`;
   }
-  if (code === "auth/popup-blocked") {
-    return "La fenêtre Google a été bloquée. Redirection en cours…";
-  }
-  if (code === "auth/popup-closed-by-user") {
-    return "Connexion annulée avant la fin. Réessayez ou utilisez la redirection Google.";
-  }
-  if (code === "auth/operation-not-allowed") {
-    return "La connexion Google n'est pas activée dans Firebase Authentication → Sign-in method.";
-  }
   if (code === "auth/network-request-failed") {
-    return "Erreur réseau pendant la connexion Google. Vérifiez votre accès Internet.";
+    return "Erreur réseau. Vérifiez votre connexion Internet.";
   }
-  return e?.message ? `Erreur de connexion (${code || "auth"}) : ${e.message}` : "Connexion annulée.";
+  return e?.message ? `Erreur (${code || "auth"}) : ${e.message}` : "Opération annulée.";
 }
 
-// Complete redirect sign-in if the user returned from Google redirect flow
-getRedirectResult(auth)
-  .then((res) => {
-    if (res?.user) {
-      state.authError = "";
-      showToast("Connexion réussie.");
-    }
-  })
-  .catch((e) => {
-    state.authError = formatAuthError(e);
-    showToast(state.authError);
-    render();
-  });
+function openAuthPortal(mode = "register") {
+  state.authMode = mode;
+  state.authError = "";
+  state.authSuccess = "";
+  setTab("profile");
+  window.scrollTo({ top: 0, behavior: "smooth" });
+}
 
 onAuthStateChanged(auth, async (user) => {
   state.user = user;
@@ -400,39 +405,12 @@ onAuthStateChanged(auth, async (user) => {
   render();
 });
 
-async function handleSignIn(forceRedirect = false) {
-  state.authError = "";
-  try {
-    if (forceRedirect) {
-      await signInWithRedirect(auth, googleProvider);
-      return;
-    }
-    await signInWithPopup(auth, googleProvider);
-    showToast("Connexion réussie.");
-  } catch (e) {
-    const code = e?.code || "";
-    if (code === "auth/popup-blocked" || code === "auth/operation-not-supported-in-this-environment") {
-      showToast("Ouverture de la connexion par redirection…");
-      try {
-        await signInWithRedirect(auth, googleProvider);
-        return;
-      } catch (e2) {
-        state.authError = formatAuthError(e2);
-      }
-    } else {
-      state.authError = formatAuthError(e);
-    }
-    showToast(state.authError);
-    render();
-  }
-}
-
 document.getElementById("headerAuthBtn").addEventListener("click", async () => {
   if (state.user) {
     await signOut(auth);
     showToast("Vous êtes déconnecté.");
   } else {
-    await handleSignIn(false);
+    openAuthPortal("register");
   }
 });
 
@@ -448,7 +426,7 @@ window.addEventListener("keydown", (e) => {
   e.preventDefault();
   if (!state.user) {
     showToast("Connectez-vous avec votre compte administrateur.");
-    handleSignIn(false);
+    openAuthPortal("login");
     return;
   }
   if (!state.isAdmin) {
@@ -603,7 +581,7 @@ function renderHub() {
   ];
   let body = "";
   if (!state.user && state.hubSub === "documents") {
-    body = `<div class="card stack"><h3>Bibliothèque réservée aux membres</h3><p class="muted">Connectez-vous pour consulter les statuts, règlements et comptes rendus autorisés.</p><button class="btn btn-primary" id="hubLoginBtn">Se connecter avec Google</button></div>`;
+    body = `<div class="card stack"><h3>Bibliothèque réservée aux membres</h3><p class="muted">Inscrivez-vous ou connectez-vous pour consulter les statuts, règlements et comptes rendus autorisés.</p><button class="btn btn-primary" id="hubLoginBtn" style="align-self:flex-start;">S'inscrire / Se connecter</button></div>`;
   } else if (state.hubSub === "news") {
     body = state.news.length === 0
       ? `<div class="card muted">Aucune actualité enregistrée dans Firestore pour le moment.</div>`
@@ -683,7 +661,7 @@ function renderProjects() {
       ${PROJECT_CATEGORIES.map(([k, l]) => `<button class="chip ${state.projectCategory === k ? "active" : ""}" data-pcat="${k}">${l}</button>`).join("")}
     </div>
     ${!state.user
-      ? `<div class="card stack"><p class="muted">Connectez-vous pour proposer vos initiatives et suivre leur cycle de vie.</p><button class="btn btn-primary" id="projLoginBtn">Connexion Google</button></div>`
+      ? `<div class="card stack"><p class="muted">Inscrivez-vous ou connectez-vous pour proposer vos initiatives et suivre leur cycle de vie.</p><button class="btn btn-primary" id="projLoginBtn" style="align-self:flex-start;">S'inscrire / Se connecter</button></div>`
       : `<div class="card stack">
           <h3>Proposer une nouvelle initiative</h3>
           <form id="newProjectForm" class="stack">
@@ -725,7 +703,7 @@ function renderDues() {
       <p>Aucun paiement n'est validé automatiquement : chaque versement reste « En attente » jusqu'à confirmation manuelle par la Trésorerie Générale.</p>
     </div>
     ${!state.user
-      ? `<div class="card stack"><p class="muted">Connectez-vous pour consulter votre grille de cotisations ${year} et déclarer un versement.</p><button class="btn btn-primary" id="duesLoginBtn">Connexion Google</button></div>`
+      ? `<div class="card stack"><p class="muted">Inscrivez-vous ou connectez-vous pour consulter votre grille de cotisations ${year} et déclarer un versement.</p><button class="btn btn-primary" id="duesLoginBtn" style="align-self:flex-start;">S'inscrire / Se connecter</button></div>`
       : `
         <div class="card stack">
           <h3>Calendrier personnel ${year}</h3>
@@ -771,16 +749,56 @@ function renderDues() {
 
 function renderProfile() {
   if (!state.user) {
+    const mode = state.authMode || "register";
     return `
-      <div class="card stack" style="align-items:center;text-align:center;padding:36px 20px;">
-        <div class="logo-ring large" id="authLogoPreview"></div>
-        <h2>Espace Membre JCB</h2>
-        <p class="muted" style="max-width:440px;">Connectez-vous avec votre compte Google pour accéder à votre carte numérique, vos cotisations, vos initiatives et vos documents officiels — synchronisés avec l'application Android.</p>
-        ${state.authError ? `<div class="card" style="background:var(--error-container);color:var(--on-error-container);border:none;max-width:480px;text-align:left;font-size:0.86rem;">${esc(state.authError)}</div>` : ""}
-        <div style="display:flex;gap:10px;flex-wrap:wrap;justify-content:center;">
-          <button class="btn btn-primary" id="profileLoginBtn">Continuer avec Google</button>
-          <button class="btn btn-outline" id="profileRedirectLoginBtn" type="button">Connexion par redirection</button>
+      <div class="card stack" style="max-width:560px;width:100%;margin:0 auto;padding:28px 22px;">
+        <div style="display:flex;flex-direction:column;align-items:center;text-align:center;gap:10px;">
+          <div class="logo-ring large" id="authLogoPreview"></div>
+          <span class="eyebrow">Portail membre JCB</span>
+          <h2>${mode === "register" ? "Créer un compte membre" : mode === "reset" ? "Réinitialiser le mot de passe" : "Connexion membre"}</h2>
+          <p class="muted">Utilisez votre adresse e-mail et votre mot de passe pour accéder à l'espace web synchronisé avec la base JCB.</p>
         </div>
+
+        <div class="chips" style="justify-content:center;">
+          <button type="button" class="chip ${mode === "register" ? "active" : ""}" data-authmode="register">Inscription</button>
+          <button type="button" class="chip ${mode === "login" ? "active" : ""}" data-authmode="login">Connexion</button>
+          <button type="button" class="chip ${mode === "reset" ? "active" : ""}" data-authmode="reset">Mot de passe oublié</button>
+        </div>
+
+        ${state.authError ? `<div class="card" style="background:var(--error-container);color:var(--on-error-container);border:none;font-size:0.86rem;">${esc(state.authError)}</div>` : ""}
+        ${state.authSuccess ? `<div class="card" style="background:var(--primary-container);color:var(--on-primary-container);border:none;font-size:0.86rem;">${esc(state.authSuccess)}</div>` : ""}
+
+        ${mode === "register" ? `
+          <form id="registerForm" class="stack">
+            <div class="grid grid-2">
+              <div class="field" style="margin-bottom:0;"><label>Prénoms *</label><input name="prenoms" required minlength="1" autocomplete="given-name" /></div>
+              <div class="field" style="margin-bottom:0;"><label>Nom *</label><input name="nom" required minlength="1" autocomplete="family-name" /></div>
+              <div class="field" style="margin-bottom:0;"><label>Téléphone *</label><input name="telephone" type="tel" required minlength="6" placeholder="07 00 00 00 00" autocomplete="tel" /></div>
+              <div class="field" style="margin-bottom:0;"><label>Commune *</label><input name="commune" value="Bondoukou" required minlength="2" /></div>
+            </div>
+            <div class="field" style="margin-bottom:0;"><label>Adresse e-mail *</label><input name="email" type="email" required autocomplete="email" placeholder="exemple@email.com" /></div>
+            <div class="grid grid-2">
+              <div class="field" style="margin-bottom:0;"><label>Mot de passe * (min. 6 caractères)</label><input name="password" type="password" required minlength="6" autocomplete="new-password" /></div>
+              <div class="field" style="margin-bottom:0;"><label>Confirmer le mot de passe *</label><input name="confirmPassword" type="password" required minlength="6" autocomplete="new-password" /></div>
+            </div>
+            <label style="display:flex;align-items:flex-start;gap:8px;font-size:0.84rem;color:var(--ink-muted);cursor:pointer;">
+              <input name="consent" type="checkbox" required style="width:auto;margin-top:3px;" />
+              <span>J'accepte les statuts, le règlement intérieur et le traitement de mes informations d'adhésion par la JCB.</span>
+            </label>
+            <button class="btn btn-primary" type="submit" ${state.authBusy ? "disabled" : ""}>${state.authBusy ? "Création du compte…" : "S'inscrire"}</button>
+          </form>
+        ` : mode === "login" ? `
+          <form id="loginForm" class="stack">
+            <div class="field" style="margin-bottom:0;"><label>Adresse e-mail *</label><input name="email" type="email" required autocomplete="email" placeholder="exemple@email.com" /></div>
+            <div class="field" style="margin-bottom:0;"><label>Mot de passe *</label><input name="password" type="password" required autocomplete="current-password" /></div>
+            <button class="btn btn-primary" type="submit" ${state.authBusy ? "disabled" : ""}>${state.authBusy ? "Connexion…" : "Se connecter"}</button>
+          </form>
+        ` : `
+          <form id="resetForm" class="stack">
+            <div class="field" style="margin-bottom:0;"><label>Votre adresse e-mail *</label><input name="email" type="email" required autocomplete="email" placeholder="exemple@email.com" /></div>
+            <button class="btn btn-primary" type="submit" ${state.authBusy ? "disabled" : ""}>${state.authBusy ? "Envoi…" : "Envoyer le lien de réinitialisation"}</button>
+          </form>
+        `}
       </div>
     `;
   }
@@ -810,6 +828,15 @@ function renderProfile() {
   const qrImgUrl = `https://api.qrserver.com/v1/create-qr-code/?size=180x180&color=073A23&data=${encodeURIComponent(verifyPayload)}`;
 
   return `
+    ${!state.user.emailVerified ? `
+      <div class="card stack" style="background:var(--warning-container);color:var(--on-warning-container);border:none;">
+        <strong>Adresse e-mail non vérifiée (${esc(state.user.email || "")})</strong>
+        <div style="font-size:0.86rem;">Ouvrez le lien reçu dans votre boîte mail pour valider définitivement votre compte (et vos accès vérifiés).</div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button class="btn btn-primary" id="resendVerifyBtn" type="button">Renvoyer le lien</button>
+          <button class="btn btn-outline" id="refreshVerifyBtn" type="button" style="border-color:currentColor;color:inherit;">J'ai vérifié mon e-mail</button>
+        </div>
+      </div>` : ""}
     <div class="member-card">
       <div class="row-between">
         <div style="display:flex;align-items:center;gap:12px;">
@@ -1029,12 +1056,154 @@ function render() {
   main.querySelectorAll("[data-go]").forEach((el) => {
     el.addEventListener("click", (e) => { e.stopPropagation(); setTab(el.dataset.go); });
   });
-  ["heroJoinBtn", "hubLoginBtn", "projLoginBtn", "duesLoginBtn", "profileLoginBtn"].forEach((id) => {
+  ["heroJoinBtn", "hubLoginBtn", "projLoginBtn", "duesLoginBtn"].forEach((id) => {
     const b = document.getElementById(id);
-    if (b) b.addEventListener("click", () => handleSignIn(false));
+    if (b) b.addEventListener("click", () => openAuthPortal("register"));
   });
-  const profileRedirectBtn = document.getElementById("profileRedirectLoginBtn");
-  if (profileRedirectBtn) profileRedirectBtn.addEventListener("click", () => handleSignIn(true));
+  main.querySelectorAll("[data-authmode]").forEach((b) => {
+    b.addEventListener("click", () => {
+      state.authMode = b.dataset.authmode;
+      state.authError = "";
+      state.authSuccess = "";
+      render();
+    });
+  });
+
+  // Email/Password Registration
+  const regForm = document.getElementById("registerForm");
+  if (regForm) {
+    regForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const fd = new FormData(regForm);
+      const prenoms = String(fd.get("prenoms") || "").trim();
+      const nom = String(fd.get("nom") || "").trim();
+      const telephone = String(fd.get("telephone") || "").trim();
+      const commune = String(fd.get("commune") || "Bondoukou").trim();
+      const email = String(fd.get("email") || "").trim();
+      const password = String(fd.get("password") || "");
+      const confirmPassword = String(fd.get("confirmPassword") || "");
+      if (password !== confirmPassword) {
+        state.authError = "Les deux mots de passe ne correspondent pas.";
+        render();
+        return;
+      }
+      state.authBusy = true;
+      state.authError = "";
+      state.authSuccess = "";
+      render();
+      try {
+        const cred = await createUserWithEmailAndPassword(auth, email, password);
+        await updateProfile(cred.user, { displayName: `${prenoms} ${nom}`.trim() });
+        const batch = writeBatch(db);
+        const base = {
+          userId: cred.user.uid,
+          nom,
+          prenoms,
+          telephone,
+          commune,
+          sectionId: "sec_bdk_centre",
+          status: "PENDING",
+          consentAccepted: true,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        };
+        batch.set(doc(db, "users", cred.user.uid), {
+          ...base,
+          email,
+          role: "MEMBER",
+          notificationsEnabled: true,
+        });
+        batch.set(doc(db, "membership_requests", cred.user.uid), base);
+        await batch.commit();
+        sendEmailVerification(cred.user).catch(() => {});
+        showToast("Inscription réussie ! Vérifiez votre boîte mail.");
+      } catch (err) {
+        state.authError = formatAuthError(err);
+        showToast(state.authError);
+      } finally {
+        state.authBusy = false;
+        render();
+      }
+    });
+  }
+
+  // Email/Password Sign-In
+  const loginForm = document.getElementById("loginForm");
+  if (loginForm) {
+    loginForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const fd = new FormData(loginForm);
+      const email = String(fd.get("email") || "").trim();
+      const password = String(fd.get("password") || "");
+      state.authBusy = true;
+      state.authError = "";
+      state.authSuccess = "";
+      render();
+      try {
+        await signInWithEmailAndPassword(auth, email, password);
+        showToast("Connexion réussie.");
+      } catch (err) {
+        state.authError = formatAuthError(err);
+        showToast(state.authError);
+      } finally {
+        state.authBusy = false;
+        render();
+      }
+    });
+  }
+
+  // Password Reset
+  const resetForm = document.getElementById("resetForm");
+  if (resetForm) {
+    resetForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const fd = new FormData(resetForm);
+      const email = String(fd.get("email") || "").trim();
+      state.authBusy = true;
+      state.authError = "";
+      state.authSuccess = "";
+      render();
+      try {
+        await sendPasswordResetEmail(auth, email);
+        state.authSuccess = "Un lien de réinitialisation a été envoyé à votre adresse e-mail.";
+        showToast("Lien envoyé.");
+      } catch (err) {
+        state.authError = formatAuthError(err);
+        showToast(state.authError);
+      } finally {
+        state.authBusy = false;
+        render();
+      }
+    });
+  }
+
+  // Email Verification actions
+  const resendBtn = document.getElementById("resendVerifyBtn");
+  if (resendBtn) {
+    resendBtn.addEventListener("click", async () => {
+      try {
+        await sendEmailVerification(state.user);
+        showToast("E-mail de vérification renvoyé.");
+      } catch (err) {
+        showToast(formatAuthError(err));
+      }
+    });
+  }
+  const refreshBtn = document.getElementById("refreshVerifyBtn");
+  if (refreshBtn) {
+    refreshBtn.addEventListener("click", async () => {
+      try {
+        await state.user.reload();
+        state.isAdmin = await checkIsAdmin(state.user);
+        attachPrivateListeners(state.user, state.isAdmin);
+        showToast(state.user.emailVerified ? "E-mail vérifié !" : "E-mail pas encore vérifié.");
+        render();
+      } catch (err) {
+        showToast(formatAuthError(err));
+      }
+    });
+  }
+
   main.querySelectorAll("[data-hub]").forEach((b) => {
     b.addEventListener("click", () => { state.hubSub = b.dataset.hub; render(); });
   });
@@ -1048,7 +1217,7 @@ function render() {
   // Activity RSVP
   main.querySelectorAll("[data-rsvp]").forEach((b) => {
     b.addEventListener("click", async () => {
-      if (!state.user) return handleSignIn();
+      if (!state.user) return openAuthPortal("register");
       const name = state.profile ? `${state.profile.prenoms} ${state.profile.nom}`.trim() : (state.user.displayName || "Membre JCB");
       await setDoc(doc(db, "activities", b.dataset.rsvp, "attendance", state.user.uid), {
         userId: state.user.uid,
