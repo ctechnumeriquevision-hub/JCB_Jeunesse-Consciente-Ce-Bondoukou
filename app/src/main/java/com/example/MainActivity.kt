@@ -135,6 +135,7 @@ private fun JcbAppRoot() {
         val context = LocalContext.current
         var publicStats by remember { mutableStateOf<PublicStats?>(null) }
         var publicBranding by remember { mutableStateOf<AppBranding?>(null) }
+        var publicNews by remember { mutableStateOf<List<com.example.data.NewsItem>>(emptyList()) }
         DisposableEffect(Unit) {
             val databaseId = context.getString(R.string.firestore_database_id)
             val db = FirebaseFirestore.getInstance(databaseId)
@@ -154,9 +155,16 @@ private fun JcbAppRoot() {
                         null
                     }
                 }
+            val newsReg = db.collection("news").whereEqualTo("status", "PUBLISHED")
+                .addSnapshotListener { snap, _ ->
+                    publicNews = snap?.toObjects(com.example.data.NewsItem::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        ?.sortedWith(compareByDescending<com.example.data.NewsItem> { it.pinned }.thenByDescending { it.createdAt ?: com.google.firebase.Timestamp(0, 0) })
+                        .orEmpty()
+                }
             onDispose {
                 statsReg.remove()
                 brandReg.remove()
+                newsReg.remove()
             }
         }
         CompositionLocalProvider(LocalJcbBranding provides publicBranding) {
@@ -181,13 +189,13 @@ private fun JcbAppRoot() {
                                 memberDisplayName = null,
                                 memberStatusLabel = null,
                                 unreadNotifications = 0,
-                                newsItems = emptyList(),
+                                newsItems = publicNews,
                                 activities = emptyList(),
                                 executiveMembers = emptyList(),
                                 liveSectionCount = null,
                                 liveProjectCount = null,
                                 liveActivityCount = null,
-                                liveNewsCount = null,
+                                liveNewsCount = if (publicNews.isNotEmpty()) publicNews.size else null,
                                 publicStats = publicStats,
                                 onJoinClick = { showAuthOverlay = true },
                                 onOpenHub = { currentTab = JcbTab.HUB },
@@ -200,13 +208,13 @@ private fun JcbAppRoot() {
                             isAdmin = false,
                             memberName = "",
                             memberNumber = null,
-                            newsList = emptyList(),
+                            newsList = publicNews,
                             activities = emptyList(),
                             sections = emptyList(),
                             documents = emptyList(),
                             executiveBoard = emptyList(),
                             onRegisterAttendance = { showAuthOverlay = true },
-                            onPublishNews = { _, _, _, _, _ -> },
+                            onPublishNews = { _, _, _, _, _, _ -> },
                             onCreateActivity = { _, _, _, _, _, _, _ -> },
                             onSignInPrompt = { showAuthOverlay = true }
                         )
@@ -287,6 +295,8 @@ private fun AuthenticatedJcbWorkspace(
     )
 
     val isAdmin by vm.isAdmin.collectAsStateWithLifecycle()
+    val canModerateNews by vm.canModerateNews.collectAsStateWithLifecycle()
+    val isCommOfficer by vm.isCommOfficer.collectAsStateWithLifecycle()
     val isBusy by vm.isBusy.collectAsStateWithLifecycle()
     val feedback by vm.feedbackMessage.collectAsStateWithLifecycle()
     val profileState by vm.myProfile.collectAsStateWithLifecycle()
@@ -340,10 +350,18 @@ private fun AuthenticatedJcbWorkspace(
                     requests = requests,
                     sections = sections,
                     executiveBoard = board,
+                    newsItems = news,
                     contributions = contribs,
                     projects = projects,
                     auditLogs = auditLogs,
                     isBusy = isBusy,
+                    onPublishNews = { t, s, c, cat, pin, img ->
+                        vm.publishNews(t, s, c, cat, actorName, profile?.role ?: "SUPER_ADMIN", pin, img, publishImmediately = true)
+                    },
+                    onModerateNews = { id, t, st, note, pin ->
+                        vm.moderateNews(id, t, st, note, actorName, pin)
+                    },
+                    onDeleteNews = { id, t -> vm.deleteNews(id, t, actorName) },
                     onReviewRequest = { targetUid, approve, num, role, note ->
                         vm.reviewMembership(targetUid, approve, num, role, note, actorName)
                     },
@@ -407,6 +425,8 @@ private fun AuthenticatedJcbWorkspace(
                             JcbTab.HUB -> CommunityHubScreen(
                                 isSignedIn = true,
                                 isAdmin = isAdmin,
+                                canModerateNews = canModerateNews,
+                                isCommOfficer = isCommOfficer,
                                 memberName = actorName,
                                 memberNumber = profile?.memberNumber,
                                 newsList = news,
@@ -415,7 +435,18 @@ private fun AuthenticatedJcbWorkspace(
                                 documents = docs,
                                 executiveBoard = board,
                                 onRegisterAttendance = { actId -> vm.registerForActivity(actId, actorName, profile?.memberNumber) },
-                                onPublishNews = { t, s, c, cat, pin -> vm.publishNews(t, s, c, cat, actorName, pin) },
+                                onPublishNews = { t, s, c, cat, pin, img ->
+                                    vm.publishNews(
+                                        t, s, c, cat, actorName,
+                                        profile?.role ?: if (isAdmin) "SUPER_ADMIN" else "MEMBER",
+                                        pin, img,
+                                        publishImmediately = canModerateNews
+                                    )
+                                },
+                                onModerateNews = { id, t, st, note, pin ->
+                                    vm.moderateNews(id, t, st, note, actorName, pin)
+                                },
+                                onDeleteNews = { id, t -> vm.deleteNews(id, t, actorName) },
                                 onCreateActivity = { t, d, type, date, time, loc, org ->
                                     vm.createActivity(t, d, type, date, time, loc, org, actorName)
                                 },

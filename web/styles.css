@@ -672,3 +672,45 @@ h1, h2, h3, .serif {
   font-weight: 700;
 }
 
+/* Announcements banner & moderation */
+.news-banner-img {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+  border-radius: 14px;
+  display: block;
+  border: 1px solid var(--outline);
+}
+
+.news-review-note {
+  background: var(--warning-container);
+  color: var(--on-warning-container);
+  border-radius: 10px;
+  padding: 10px 12px;
+  font-size: 0.84rem;
+}
+
+.news-review-note.rejected {
+  background: var(--error-container);
+  color: var(--on-error-container);
+}
+
+.news-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.btn-warn {
+  background: var(--warning-container);
+  color: var(--on-warning-container);
+  border: 1px solid rgba(154, 68, 6, 0.25);
+}
+
+.btn-danger {
+  background: var(--error-container);
+  color: var(--on-error-container);
+  border: 1px solid rgba(179, 38, 30, 0.25);
+}
+
+

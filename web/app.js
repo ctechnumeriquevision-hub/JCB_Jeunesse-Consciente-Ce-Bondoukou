@@ -20,6 +20,7 @@ import {
   setDoc,
   updateDoc,
   addDoc,
+  deleteDoc,
   query,
   where,
   onSnapshot,
@@ -78,6 +79,7 @@ const ASSETS = document.body.dataset.assets || "./assets";
 const JCB_ROLES = [
   ["MEMBER", "Membre"],
   ["SECTION_LEADER", "Responsable de section"],
+  ["COMMUNICATION_OFFICER", "Chargé de Communication"],
   ["ADVISOR", "Conseiller"],
   ["CONTROL_COMMITTEE", "Comité de Contrôle"],
   ["STATUTORY_AUDITOR", "Commissaire aux Comptes"],
@@ -89,6 +91,21 @@ const JCB_ROLES = [
   ["PRESIDENT", "Président"],
   ["SUPER_ADMIN", "Super Admin"],
 ];
+
+const NEWS_CATEGORIES = [
+  ["ANNONCE", "Annonce"],
+  ["COMMUNIQUE", "Communiqué"],
+  ["CONVOCATION", "Convocation"],
+  ["ACTUALITE", "Actualité"],
+  ["RAPPORT", "Rapport"],
+];
+
+const NEWS_STATUS_META = {
+  PENDING: { label: "En attente (SG)", cls: "warn" },
+  PUBLISHED: { label: "Publiée", cls: "" },
+  FLAGGED: { label: "Signalée", cls: "warn" },
+  REJECTED: { label: "Refusée", cls: "err" },
+};
 
 const MEMBER_STATUSES = [
   ["PENDING", "En attente"],
@@ -135,9 +152,13 @@ const state = {
   requests: [],
   auditLogs: [],
   pendingLogoDataUrl: null,
+  pendingNewsImageUrl: null,
+  editingNewsId: null,
   selectedProjectId: null,
   projectComments: [],
   privateUnsubs: [],
+  newsUnsubs: [],
+  newsTier: null,
   commentUnsub: null,
   lastLogoKey: null,
 };
@@ -246,6 +267,82 @@ function onDbError(label) {
   };
 }
 
+function canModerateNews() {
+  if (state.isAdmin) return true;
+  if (!state.profile || state.profile.status !== "ACTIVE") return false;
+  return ["SECRETARY_GENERAL", "DEPUTY_SECRETARY_GENERAL", "PRESIDENT", "SUPER_ADMIN"].includes(state.profile.role);
+}
+
+function isCommOfficer() {
+  if (!state.profile || state.profile.status !== "ACTIVE") return false;
+  return state.profile.role === "COMMUNICATION_OFFICER";
+}
+
+function getNewsStatus(item) {
+  return item?.status || "PUBLISHED";
+}
+
+function sortNewsList(items) {
+  return [...items].sort((a, b) => {
+    const pinDiff = (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0);
+    if (pinDiff !== 0) return pinDiff;
+    const ta = a.createdAt?.toMillis ? a.createdAt.toMillis() : 0;
+    const tb = b.createdAt?.toMillis ? b.createdAt.toMillis() : 0;
+    return tb - ta;
+  });
+}
+
+function currentNewsTier() {
+  if (!state.user) return "public";
+  if (canModerateNews()) return "sg";
+  if (isCommOfficer()) return "comm";
+  return "member";
+}
+
+function clearNewsListeners() {
+  state.newsUnsubs.forEach((u) => u());
+  state.newsUnsubs = [];
+}
+
+function attachNewsListeners(force = false) {
+  const tier = currentNewsTier();
+  if (!force && state.newsTier === tier && state.newsUnsubs.length > 0) return;
+  state.newsTier = tier;
+  clearNewsListeners();
+  const track = (u) => state.newsUnsubs.push(u);
+
+  if (tier === "sg") {
+    track(onSnapshot(collection(db, "news"), (s) => {
+      state.news = sortNewsList(s.docs.map((d) => ({ id: d.id, ...d.data() })));
+      render();
+    }, onDbError("actualités")));
+  } else if (tier === "comm" && state.user) {
+    let pub = [];
+    let own = [];
+    const mergeNews = () => {
+      const m = new Map();
+      [...pub, ...own].forEach((n) => m.set(n.id, n));
+      state.news = sortNewsList(Array.from(m.values()));
+      render();
+    };
+    track(onSnapshot(query(collection(db, "news"), where("status", "==", "PUBLISHED")), (s) => {
+      pub = s.docs.map((d) => ({ id: d.id, ...d.data() }));
+      mergeNews();
+    }, onDbError("actualités publiées")));
+    track(onSnapshot(query(collection(db, "news"), where("authorId", "==", state.user.uid)), (s) => {
+      own = s.docs.map((d) => ({ id: d.id, ...d.data() }));
+      mergeNews();
+    }, onDbError("mes annonces")));
+  } else {
+    track(onSnapshot(query(collection(db, "news"), where("status", "==", "PUBLISHED")), (s) => {
+      state.news = sortNewsList(s.docs.map((d) => ({ id: d.id, ...d.data() })));
+      render();
+    }, () => {}));
+  }
+}
+
+attachNewsListeners(true);
+
 function clearPrivateListeners() {
   state.privateUnsubs.forEach((u) => u());
   state.privateUnsubs = [];
@@ -272,6 +369,7 @@ function attachPrivateListeners(user, isAdmin) {
 
   track(onSnapshot(doc(db, "users", user.uid), (s) => {
     state.profile = s.exists() ? { id: s.id, ...s.data() } : null;
+    attachNewsListeners(false);
     render();
   }, onDbError("profil")));
   track(onSnapshot(collection(db, "sections"), (s) => {
@@ -282,10 +380,7 @@ function attachPrivateListeners(user, isAdmin) {
     state.board = s.docs.map((d) => ({ id: d.id, ...d.data() })).sort((a, b) => (a.orderIndex ?? 0) - (b.orderIndex ?? 0));
     render();
   }, onDbError("bureau")));
-  track(onSnapshot(collection(db, "news"), (s) => {
-    state.news = s.docs.map((d) => ({ id: d.id, ...d.data() }));
-    render();
-  }, onDbError("actualités")));
+  attachNewsListeners(true);
   track(onSnapshot(collection(db, "activities"), (s) => {
     state.activities = s.docs.map((d) => ({ id: d.id, ...d.data() }));
     render();
@@ -405,7 +500,6 @@ onAuthStateChanged(auth, async (user) => {
     state.profile = null;
     state.sections = [];
     state.board = [];
-    state.news = [];
     state.activities = [];
     state.documents = [];
     state.projects = [];
@@ -415,6 +509,7 @@ onAuthStateChanged(auth, async (user) => {
     state.requests = [];
     state.auditLogs = [];
     clearPrivateListeners();
+    attachNewsListeners(true);
     if (state.tab === "admin") state.tab = "home";
   }
   renderLogoInto(document.getElementById("headerLogoRing"), null, false);
@@ -533,7 +628,7 @@ async function syncPublicStats() {
       sectionsCount: sec.size,
       projectsCount: proj.size,
       activitiesCount: act.size,
-      newsCount: nws.size,
+      newsCount: nws.docs.filter((d) => !d.data().status || d.data().status === "PUBLISHED").length,
       activeMembersCount: usr.docs.filter((d) => d.data().status === "ACTIVE").length,
       updatedAt: serverTimestamp(),
     });
@@ -571,12 +666,147 @@ async function compressImageFile(file) {
   });
 }
 
+async function compressAnnouncementImage(file) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error("Impossible de lire le fichier."));
+    reader.onload = () => {
+      img.onload = () => {
+        const maxDim = 720;
+        const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+        const w = Math.max(1, Math.round(img.width * scale));
+        const h = Math.max(1, Math.round(img.height * scale));
+        const canvas = document.createElement("canvas");
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext("2d");
+        ctx.drawImage(img, 0, 0, w, h);
+        for (const q of [0.84, 0.72, 0.6, 0.48]) {
+          const jpgUrl = canvas.toDataURL("image/jpeg", q);
+          if (jpgUrl.length <= 280000) return resolve(jpgUrl);
+        }
+        reject(new Error("Image trop volumineuse. Choisissez une image plus légère."));
+      };
+      img.onerror = () => reject(new Error("Format d'image non supporté."));
+      img.src = reader.result;
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+function renderNewsBannerHtml(url, alt) {
+  if (!isSafeLogoUrl(url)) return "";
+  return `<img class="news-banner-img" src="${esc(url)}" alt="${esc(alt || "Illustration d'annonce")}" loading="lazy" />`;
+}
+
+function renderNewsPublisherCard({ idPrefix = "adminNews", isMod = true } = {}) {
+  const editing = state.editingNewsId ? state.news.find((n) => n.id === state.editingNewsId) : null;
+  const previewUrl = state.pendingNewsImageUrl !== null ? state.pendingNewsImageUrl : (editing?.imageDataUrl || null);
+  return `
+    <div class="card stack">
+      <h3>${editing ? "Corriger & renvoyer l'annonce au SG" : isMod ? "Publier une annonce à l'accueil" : "Proposer une annonce (validation SG)"}</h3>
+      <p class="muted">
+        ${isMod
+          ? "Espace réservé au Secrétaire Général (SG) et à l'Administrateur. Ajoutez une image, un titre et le texte de l'événement pour publier directement à l'accueil."
+          : "En tant que Chargé de Communication, vos annonces sont transmises au Secrétaire Général (statut « En attente ») qui peut les accepter, les signaler ou les refuser."}
+      </p>
+      <form id="${idPrefix}Form" class="stack" data-editing-news="${esc(editing?.id || "")}">
+        ${previewUrl ? renderNewsBannerHtml(previewUrl, "Aperçu de l'image d'annonce") : ""}
+        <div class="field" style="margin-bottom:0;">
+          <label>Image de l'annonce (PNG, JPG ou WebP)</label>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+            <input type="file" id="${idPrefix}File" accept="image/png,image/jpeg,image/webp" style="flex:1;min-width:200px;" />
+            ${previewUrl ? `<button type="button" class="btn btn-outline" id="${idPrefix}ClearImg">Retirer l'image</button>` : ""}
+          </div>
+        </div>
+        <div class="field" style="margin-bottom:0;">
+          <label>Ou coller une URL HTTPS d'image</label>
+          <div style="display:flex;gap:8px;">
+            <input type="url" id="${idPrefix}Url" placeholder="https://..." value="${esc(editing?.imageDataUrl?.startsWith("https://") ? editing.imageDataUrl : "")}" />
+            <button type="button" class="btn btn-outline" id="${idPrefix}PreviewUrl">Aperçu</button>
+          </div>
+        </div>
+        <div class="grid grid-2">
+          <div class="field" style="margin-bottom:0;">
+            <label>Titre de l'annonce *</label>
+            <input name="title" required minlength="3" maxlength="160" value="${esc(editing?.title || "")}" placeholder="Ex : Grande réunion mensuelle à Zanzan" />
+          </div>
+          <div class="field" style="margin-bottom:0;">
+            <label>Catégorie</label>
+            <select name="category">
+              ${NEWS_CATEGORIES.map(([k, l]) => `<option value="${k}" ${(editing?.category || "ANNONCE") === k ? "selected" : ""}>${l}</option>`).join("")}
+            </select>
+          </div>
+        </div>
+        <div class="field" style="margin-bottom:0;">
+          <label>Résumé court (optionnel)</label>
+          <input name="summary" maxlength="400" value="${esc(editing?.summary || "")}" placeholder="Affiché en aperçu sous le titre" />
+        </div>
+        <div class="field" style="margin-bottom:0;">
+          <label>Texte complet de l'événement *</label>
+          <textarea name="content" rows="4" required minlength="5" maxlength="4000" placeholder="Date, lieu, programme et détails de l'événement…">${esc(editing?.content || "")}</textarea>
+        </div>
+        ${isMod ? `
+          <label style="display:flex;align-items:center;gap:8px;font-size:0.88rem;cursor:pointer;">
+            <input type="checkbox" name="pinned" ${editing ? (editing.pinned ? "checked" : "") : "checked"} style="width:auto;" />
+            <span>Épingler cette annonce en haut de l'accueil</span>
+          </label>` : ""}
+        <div class="news-actions">
+          <button type="submit" class="btn btn-primary">${editing ? "Renvoyer au SG" : isMod ? "Publier à l'accueil" : "Envoyer au SG pour validation"}</button>
+          ${editing ? `<button type="button" class="btn btn-outline" id="${idPrefix}CancelEdit">Annuler</button>` : ""}
+        </div>
+      </form>
+    </div>
+  `;
+}
+
+function renderNewsModerationItem(n, { showModActions = false, showAuthorResubmit = false } = {}) {
+  const st = getNewsStatus(n);
+  const meta = NEWS_STATUS_META[st] || NEWS_STATUS_META.PUBLISHED;
+  const isOwnEditable = showAuthorResubmit && n.authorId === state.user?.uid && ["PENDING", "FLAGGED", "REJECTED"].includes(st);
+  return `
+    <div class="card stack">
+      ${renderNewsBannerHtml(n.imageDataUrl, n.title)}
+      <div class="row-between">
+        <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+          <span class="badge">${esc(n.category)}</span>
+          ${n.pinned ? `<span class="badge gold">Épinglée</span>` : ""}
+          ${(showModActions || showAuthorResubmit) ? `<span class="badge ${meta.cls}">${esc(meta.label)}</span>` : ""}
+        </div>
+        <span class="muted">${esc(n.authorName || "Secrétariat Général")}</span>
+      </div>
+      <h3>${esc(n.title)}</h3>
+      ${n.summary ? `<p class="muted">${esc(n.summary)}</p>` : ""}
+      <p style="white-space:pre-line;">${esc(n.content)}</p>
+      ${n.reviewNote && (showModActions || n.authorId === state.user?.uid) ? `
+        <div class="news-review-note ${st === "REJECTED" ? "rejected" : ""}">
+          <strong>Note du SG${n.reviewedBy ? ` (${esc(n.reviewedBy)})` : ""} :</strong> ${esc(n.reviewNote)}
+        </div>` : ""}
+      ${showModActions ? `
+        <div class="news-actions">
+          ${st !== "PUBLISHED" ? `<button type="button" class="btn btn-primary" data-news-accept="${esc(n.id)}" data-news-title="${esc(n.title)}">Accepter & Publier</button>` : ""}
+          <button type="button" class="btn btn-warn" data-news-flag="${esc(n.id)}" data-news-title="${esc(n.title)}">Signaler</button>
+          <button type="button" class="btn btn-danger" data-news-reject="${esc(n.id)}" data-news-title="${esc(n.title)}">Refuser</button>
+          <button type="button" class="btn btn-outline" data-news-delete="${esc(n.id)}" data-news-title="${esc(n.title)}">Supprimer</button>
+        </div>` : ""}
+      ${isOwnEditable ? `
+        <div class="news-actions">
+          <button type="button" class="btn btn-outline" data-news-edit="${esc(n.id)}">Modifier & Renvoyer au SG</button>
+        </div>` : ""}
+    </div>
+  `;
+}
+
 function liveCounter(kind) {
+  if (kind === "news") {
+    const pubCount = state.news.filter((n) => getNewsStatus(n) === "PUBLISHED").length;
+    if (pubCount > 0 || state.user) return pubCount;
+  }
   if (state.user) {
     if (kind === "sections") return state.sections.length;
     if (kind === "projects") return state.projects.length;
     if (kind === "activities") return state.activities.length;
-    if (kind === "news") return state.news.length;
   }
   const s = state.publicStats;
   if (!s) return "—";
@@ -620,6 +850,33 @@ function renderHome() {
         <div class="kpi"><div class="val">${esc(liveCounter("news"))}</div><div class="lbl">Publications</div></div>
       </div>
     </section>
+
+    ${(() => {
+      const pubNews = state.news.filter((n) => getNewsStatus(n) === "PUBLISHED").slice(0, 3);
+      if (pubNews.length === 0) return "";
+      return `
+      <section class="stack">
+        <div class="row-between">
+          <div>
+            <span class="eyebrow">Secrétariat Général</span>
+            <h3>Annonces officielles</h3>
+          </div>
+          <button class="btn btn-outline" data-go-hub-news="1">Tout voir</button>
+        </div>
+        <div class="grid grid-2">
+          ${pubNews.map((n) => `
+            <div class="card stack">
+              ${renderNewsBannerHtml(n.imageDataUrl, n.title)}
+              <div class="row-between">
+                <span class="badge">${esc(n.category)}</span>
+                ${n.pinned ? `<span class="badge gold">À la une</span>` : ""}
+              </div>
+              <h3>${esc(n.title)}</h3>
+              <p class="muted">${esc(n.summary || n.content.slice(0, 140))}</p>
+            </div>`).join("")}
+        </div>
+      </section>`;
+    })()}
 
     <section class="grid grid-2">
       <div class="card stack">
@@ -706,15 +963,18 @@ function renderHub() {
           </div>`).join("");
     body = statutesHtml + memberDocsHtml;
   } else if (state.hubSub === "news") {
-    body = state.news.length === 0
-      ? `<div class="card muted">Aucune actualité enregistrée dans Firestore pour le moment.</div>`
-      : state.news.map((n) => `
-        <div class="card stack">
-          <div class="row-between"><span class="badge">${esc(n.category)}</span><span class="muted">${esc(n.authorName)}</span></div>
-          <h3>${esc(n.title)}</h3>
-          <p class="muted">${esc(n.summary)}</p>
-          <p>${esc(n.content)}</p>
-        </div>`).join("");
+    const isMod = canModerateNews();
+    const isComm = isCommOfficer();
+    const visibleNews = (isMod || isComm)
+      ? state.news
+      : state.news.filter((n) => getNewsStatus(n) === "PUBLISHED");
+    const composerHtml = (isMod || isComm)
+      ? renderNewsPublisherCard({ idPrefix: "hubNews", isMod })
+      : "";
+    const listHtml = visibleNews.length === 0
+      ? `<div class="card muted">Aucune annonce publiée pour le moment.</div>`
+      : visibleNews.map((n) => renderNewsModerationItem(n, { showModActions: isMod, showAuthorResubmit: isComm })).join("");
+    body = composerHtml + listHtml;
   } else if (state.hubSub === "activities") {
     body = state.activities.length === 0
       ? `<div class="card muted">Aucune activité programmée pour le moment.</div>`
@@ -1006,9 +1266,11 @@ function renderAdmin() {
   }
   const activeMembers = state.allUsers.filter((u) => u.status === "ACTIVE").length;
   const pendingReqs = state.requests.filter((r) => r.status === "PENDING");
+  const pendingNews = state.news.filter((n) => getNewsStatus(n) === "PENDING");
   const totalConfirmed = state.contributions.filter((c) => c.status === "CONFIRMED").reduce((a, b) => a + (b.amountFcfa || 0), 0);
   const subs = [
     ["overview", "Aperçu"],
+    ["news", `Annonces (${pendingNews.length > 0 ? `${pendingNews.length} en att.` : state.news.length})`],
     ["branding", "Logo & Web"],
     ["requests", `Demandes (${pendingReqs.length})`],
     ["members", `Membres (${state.allUsers.length})`],
@@ -1021,11 +1283,24 @@ function renderAdmin() {
     body = `
       <div class="grid grid-4">
         <div class="kpi"><div class="val">${activeMembers}</div><div class="lbl">Membres validés</div></div>
-        <div class="kpi"><div class="val">${pendingReqs.length}</div><div class="lbl">En attente</div></div>
-        <div class="kpi"><div class="val">${state.sections.length}</div><div class="lbl">Sections</div></div>
+        <div class="kpi"><div class="val">${pendingReqs.length}</div><div class="lbl">Adhésions att.</div></div>
+        <div class="kpi"><div class="val">${pendingNews.length}</div><div class="lbl">Annonces att.</div></div>
         <div class="kpi"><div class="val">${totalConfirmed} F</div><div class="lbl">Cotisations conf.</div></div>
       </div>
+      <div class="card row-between">
+        <div>
+          <h3>Publication des annonces à l'accueil</h3>
+          <p class="muted">Le Secrétaire Général publie les annonces (image, titre, texte) et valide, signale ou refuse les propositions des Chargés de Communication.</p>
+        </div>
+        <button class="btn btn-primary" data-admin="news">Gérer les annonces</button>
+      </div>
     `;
+  } else if (state.adminSub === "news") {
+    body = renderNewsPublisherCard({ idPrefix: "adminNews", isMod: true }) + (
+      state.news.length === 0
+        ? `<div class="card muted">Aucune annonce enregistrée pour le moment.</div>`
+        : state.news.map((n) => renderNewsModerationItem(n, { showModActions: true, showAuthorResubmit: false })).join("")
+    );
   } else if (state.adminSub === "branding") {
     body = `
       <div class="card stack">
@@ -1180,6 +1455,9 @@ function render() {
   // Wire view listeners
   main.querySelectorAll("[data-go]").forEach((el) => {
     el.addEventListener("click", (e) => { e.stopPropagation(); setTab(el.dataset.go); });
+  });
+  main.querySelectorAll("[data-go-hub-news]").forEach((el) => {
+    el.addEventListener("click", () => { state.hubSub = "news"; setTab("hub"); });
   });
   ["heroJoinBtn", "hubLoginBtn", "projLoginBtn", "duesLoginBtn"].forEach((id) => {
     const b = document.getElementById(id);
@@ -1633,6 +1911,191 @@ function render() {
       } catch (err) { showActionErr("bureau", err); }
     });
   }
+
+  // News composer wiring (Admin Annonces + Hub Actualités for SG & Chargé de Com)
+  ["adminNews", "hubNews"].forEach((prefix) => {
+    const fileEl = document.getElementById(`${prefix}File`);
+    if (fileEl) {
+      fileEl.addEventListener("change", async () => {
+        const f = fileEl.files?.[0];
+        if (!f) return;
+        try {
+          state.pendingNewsImageUrl = await compressAnnouncementImage(f);
+          showToast("Image prête à être publiée.");
+          render();
+        } catch (err) {
+          showToast(err.message);
+        }
+      });
+    }
+    const clearImgBtn = document.getElementById(`${prefix}ClearImg`);
+    if (clearImgBtn) {
+      clearImgBtn.addEventListener("click", () => {
+        state.pendingNewsImageUrl = "";
+        render();
+      });
+    }
+    const prevUrlBtn = document.getElementById(`${prefix}PreviewUrl`);
+    if (prevUrlBtn) {
+      prevUrlBtn.addEventListener("click", () => {
+        const val = document.getElementById(`${prefix}Url`)?.value.trim() || "";
+        if (!val.startsWith("https://")) return showToast("L'URL doit commencer par https://");
+        state.pendingNewsImageUrl = val;
+        render();
+      });
+    }
+    const cancelEditBtn = document.getElementById(`${prefix}CancelEdit`);
+    if (cancelEditBtn) {
+      cancelEditBtn.addEventListener("click", () => {
+        state.editingNewsId = null;
+        state.pendingNewsImageUrl = null;
+        render();
+      });
+    }
+    const formEl = document.getElementById(`${prefix}Form`);
+    if (formEl) {
+      formEl.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        if (!state.user) return showToast("Connectez-vous pour publier.");
+        const isMod = canModerateNews();
+        const fd = new FormData(formEl);
+        const title = String(fd.get("title") || "").trim();
+        const content = String(fd.get("content") || "").trim();
+        const summary = String(fd.get("summary") || "").trim() || content.slice(0, 140);
+        const category = String(fd.get("category") || "ANNONCE");
+        const pinned = isMod ? Boolean(fd.get("pinned")) : false;
+        const editingId = formEl.dataset.editingNews || "";
+        const existingItem = editingId ? state.news.find((x) => x.id === editingId) : null;
+        const rawImg = state.pendingNewsImageUrl !== null
+          ? state.pendingNewsImageUrl
+          : (existingItem?.imageDataUrl || "");
+        const imgUrl = rawImg && isSafeLogoUrl(rawImg) ? rawImg : "";
+
+        const authorName = state.profile ? `${state.profile.prenoms} ${state.profile.nom}`.trim() : (state.user.displayName || "Secrétariat Général");
+        const authorRole = state.profile?.role || (state.isAdmin ? "SECRETARY_GENERAL" : "COMMUNICATION_OFFICER");
+
+        try {
+          if (existingIdValid(editingId) && existingItem) {
+            const payload = {
+              title,
+              summary,
+              content,
+              category,
+              pinned: isMod ? pinned : false,
+              status: isMod ? (existingItem.status || "PUBLISHED") : "PENDING",
+              updatedAt: serverTimestamp(),
+            };
+            if (imgUrl) payload.imageDataUrl = imgUrl;
+            await updateDoc(doc(db, "news", editingId), payload);
+            showToast(isMod ? "Annonce mise à jour." : "Annonce corrigée et renvoyée au SG.");
+          } else {
+            const payload = {
+              title,
+              summary,
+              content,
+              category,
+              authorName,
+              authorId: state.user.uid,
+              authorRole,
+              sectionId: state.profile?.sectionId || "sec_bdk_centre",
+              status: isMod ? "PUBLISHED" : "PENDING",
+              pinned,
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            };
+            if (imgUrl) payload.imageDataUrl = imgUrl;
+            await addDoc(collection(db, "news"), payload);
+            showToast(isMod ? "Annonce publiée à l'accueil !" : "Annonce envoyée au SG pour validation.");
+          }
+          state.pendingNewsImageUrl = null;
+          state.editingNewsId = null;
+          await syncPublicStats();
+          render();
+        } catch (err) {
+          showActionErr("annonce", err);
+        }
+      });
+    }
+  });
+
+  function existingIdValid(id) {
+    return typeof id === "string" && /^[a-zA-Z0-9_-]+$/.test(id);
+  }
+
+  // News moderation actions (SG / Admin)
+  main.querySelectorAll("[data-news-accept]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      try {
+        const reviewer = state.profile ? `${state.profile.prenoms} ${state.profile.nom}`.trim() : (state.user?.displayName || "Secrétaire Général");
+        await updateDoc(doc(db, "news", btn.dataset.newsAccept), {
+          status: "PUBLISHED",
+          reviewedBy: reviewer,
+          reviewNote: "Validée et publiée par le Secrétariat Général.",
+          updatedAt: serverTimestamp(),
+        });
+        await syncPublicStats();
+        showToast("Annonce acceptée et publiée à l'accueil !");
+      } catch (err) { showActionErr("validation annonce", err); }
+    });
+  });
+
+  main.querySelectorAll("[data-news-flag]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const note = window.prompt(`Motif du signalement pour « ${btn.dataset.newsTitle} » :`, "Merci de vérifier et compléter les informations.");
+      if (note === null) return;
+      try {
+        const reviewer = state.profile ? `${state.profile.prenoms} ${state.profile.nom}`.trim() : (state.user?.displayName || "Secrétaire Général");
+        await updateDoc(doc(db, "news", btn.dataset.newsFlag), {
+          status: "FLAGGED",
+          pinned: false,
+          reviewedBy: reviewer,
+          reviewNote: note.trim().slice(0, 400) || "Annonce signalée par le SG pour révision.",
+          updatedAt: serverTimestamp(),
+        });
+        await syncPublicStats();
+        showToast("Annonce signalée.");
+      } catch (err) { showActionErr("signalement annonce", err); }
+    });
+  });
+
+  main.querySelectorAll("[data-news-reject]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const note = window.prompt(`Motif du refus pour « ${btn.dataset.newsTitle} » :`, "Contenu non conforme aux règles de publication.");
+      if (note === null) return;
+      try {
+        const reviewer = state.profile ? `${state.profile.prenoms} ${state.profile.nom}`.trim() : (state.user?.displayName || "Secrétaire Général");
+        await updateDoc(doc(db, "news", btn.dataset.newsReject), {
+          status: "REJECTED",
+          pinned: false,
+          reviewedBy: reviewer,
+          reviewNote: note.trim().slice(0, 400) || "Annonce refusée par le Secrétariat Général.",
+          updatedAt: serverTimestamp(),
+        });
+        await syncPublicStats();
+        showToast("Annonce refusée.");
+      } catch (err) { showActionErr("refus annonce", err); }
+    });
+  });
+
+  main.querySelectorAll("[data-news-delete]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      if (!window.confirm(`Supprimer définitivement « ${btn.dataset.newsTitle} » ?`)) return;
+      try {
+        await deleteDoc(doc(db, "news", btn.dataset.newsDelete));
+        await syncPublicStats();
+        showToast("Annonce supprimée.");
+      } catch (err) { showActionErr("suppression annonce", err); }
+    });
+  });
+
+  main.querySelectorAll("[data-news-edit]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.editingNewsId = btn.dataset.newsEdit;
+      state.pendingNewsImageUrl = null;
+      render();
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    });
+  });
 }
 
 render();

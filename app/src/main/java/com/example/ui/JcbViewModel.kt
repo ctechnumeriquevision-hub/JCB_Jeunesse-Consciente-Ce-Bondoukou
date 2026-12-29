@@ -17,6 +17,7 @@ import com.example.data.MemberStatus
 import com.example.data.MembershipRequest
 import com.example.data.NewsCategory
 import com.example.data.NewsItem
+import com.example.data.NewsStatus
 import com.example.data.NotificationItem
 import com.example.data.PaymentMethod
 import com.example.data.ProjectCategory
@@ -108,8 +109,26 @@ class JcbViewModel(
     val executiveBoard: StateFlow<UiState<List<ExecutiveMember>>> =
         repository.observeExecutiveBoard().asUiState("executiveBoard")
 
+    val canModerateNews: StateFlow<Boolean> = kotlinx.coroutines.flow.combine(isAdmin, myProfile) { admin, pState ->
+        val p = (pState as? UiState.Success)?.data
+        admin || (p?.statusEnum == MemberStatus.ACTIVE && p.roleEnum in setOf(
+            JcbRole.SECRETARY_GENERAL,
+            JcbRole.DEPUTY_SECRETARY_GENERAL,
+            JcbRole.PRESIDENT,
+            JcbRole.SUPER_ADMIN
+        ))
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), false)
+
+    val isCommOfficer: StateFlow<Boolean> = myProfile.map { pState ->
+        val p = (pState as? UiState.Success)?.data
+        p?.statusEnum == MemberStatus.ACTIVE && p.roleEnum == JcbRole.COMMUNICATION_OFFICER
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), false)
+
     val news: StateFlow<UiState<List<NewsItem>>> =
-        repository.observeNews().asUiState("news")
+        kotlinx.coroutines.flow.combine(canModerateNews, isCommOfficer) { canMod, isComm -> canMod to isComm }
+            .flatMapLatest { (canMod, isComm) ->
+                repository.observeNews(currentUserId, canMod, isComm)
+            }.asUiState("news")
 
     val activities: StateFlow<UiState<List<Activity>>> =
         repository.observeActivities().asUiState("activities")
@@ -249,10 +268,40 @@ class JcbViewModel(
         content: String,
         category: NewsCategory,
         authorName: String,
-        pinned: Boolean
-    ) = runMutation("Communication officielle publiée.") {
-        repository.publishNews(title, summary, content, category, authorName, pinned)
+        authorRole: String,
+        pinned: Boolean,
+        imageDataUrl: String?,
+        publishImmediately: Boolean
+    ) = runMutation(
+        if (publishImmediately) "Annonce publiée à l'accueil."
+        else "Annonce soumise au Secrétariat Général pour validation."
+    ) {
+        val status = if (publishImmediately) NewsStatus.PUBLISHED else NewsStatus.PENDING
+        repository.publishNews(title, summary, content, category, authorName, authorRole, pinned, imageDataUrl, status)
     }
+
+    fun moderateNews(
+        newsId: String,
+        newsTitle: String,
+        newStatus: NewsStatus,
+        reviewNote: String?,
+        actorName: String,
+        pinned: Boolean = false
+    ) = runMutation(
+        when (newStatus) {
+            NewsStatus.PUBLISHED -> "Annonce acceptée et publiée à l'accueil."
+            NewsStatus.FLAGGED -> "Annonce signalée à l'auteur."
+            NewsStatus.REJECTED -> "Annonce refusée."
+            NewsStatus.PENDING -> "Annonce remise en attente."
+        }
+    ) {
+        repository.moderateNews(newsId, newsTitle, newStatus, reviewNote, actorName, pinned)
+    }
+
+    fun deleteNews(newsId: String, title: String, actorName: String) =
+        runMutation("Annonce supprimée.") {
+            repository.deleteNews(newsId, title, actorName)
+        }
 
     fun submitContribution(
         memberName: String,

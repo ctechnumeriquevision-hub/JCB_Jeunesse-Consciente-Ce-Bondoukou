@@ -468,16 +468,38 @@ class JcbRepository(
     }
 
     // --- NEWS ---
-    fun observeNews(): Flow<List<NewsItem>> = flow {
-        val uid = requireUserId()
-        emitAll(
-            db.collection("news").snapshots()
-                .map { snap ->
-                    snap.toObjects(NewsItem::class.java, estimate)
-                        .sortedWith(compareByDescending<NewsItem> { it.pinned }.thenByDescending { it.createdAt ?: Timestamp(0, 0) })
-                }
-                .catch { error -> logIfActive(error, OperationType.LIST, "news", uid); throw error }
-        )
+    fun observeNews(uid: String, canModerate: Boolean, isCommOfficer: Boolean): Flow<List<NewsItem>> = flow {
+        val comparator = compareByDescending<NewsItem> { it.pinned }
+            .thenByDescending { it.createdAt ?: Timestamp(0, 0) }
+        if (canModerate) {
+            emitAll(
+                db.collection("news").snapshots()
+                    .map { snap -> snap.toObjects(NewsItem::class.java, estimate).sortedWith(comparator) }
+                    .catch { error -> logIfActive(error, OperationType.LIST, "news", uid); throw error }
+            )
+        } else if (isCommOfficer) {
+            val publishedFlow = db.collection("news")
+                .whereEqualTo("status", "PUBLISHED")
+                .snapshots()
+                .map { it.toObjects(NewsItem::class.java, estimate) }
+            val mineFlow = db.collection("news")
+                .whereEqualTo("authorId", uid)
+                .snapshots()
+                .map { it.toObjects(NewsItem::class.java, estimate) }
+            emitAll(
+                kotlinx.coroutines.flow.combine(publishedFlow, mineFlow) { pub, mine ->
+                    (pub + mine).associateBy { it.id }.values.sortedWith(comparator)
+                }.catch { error -> logIfActive(error, OperationType.LIST, "news", uid); throw error }
+            )
+        } else {
+            emitAll(
+                db.collection("news")
+                    .whereEqualTo("status", "PUBLISHED")
+                    .snapshots()
+                    .map { snap -> snap.toObjects(NewsItem::class.java, estimate).sortedWith(comparator) }
+                    .catch { error -> logIfActive(error, OperationType.LIST, "news", uid); throw error }
+            )
+        }
     }
 
     suspend fun publishNews(
@@ -486,32 +508,97 @@ class JcbRepository(
         content: String,
         category: NewsCategory,
         authorName: String,
-        pinned: Boolean
+        authorRole: String,
+        pinned: Boolean,
+        imageDataUrl: String?,
+        status: NewsStatus
     ): Result<Unit> {
         val uid = try { requireUserId() } catch (e: Exception) { return Result.failure(e) }
         return try {
             val ref = db.collection("news").document()
-            ref.set(
-                mapOf(
-                    "title" to title.trim(),
-                    "summary" to summary.trim(),
-                    "content" to content.trim(),
-                    "category" to category.name,
-                    "authorName" to authorName.trim(),
-                    "authorId" to uid,
-                    "pinned" to pinned,
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
-            createNotification(title.trim(), summary.trim(), NotificationType.ACTUALITE, "ALL")
-            logAudit(uid, authorName, "PUBLISH_NEWS", "news", ref.id, title.trim())
-            syncPublicStats()
+            val cleanSummary = summary.trim().ifBlank { content.trim().take(180) }
+            val data = mutableMapOf<String, Any>(
+                "title" to title.trim(),
+                "summary" to cleanSummary,
+                "content" to content.trim(),
+                "category" to category.name,
+                "authorName" to authorName.trim(),
+                "authorId" to uid,
+                "authorRole" to authorRole,
+                "status" to status.name,
+                "pinned" to (pinned && status == NewsStatus.PUBLISHED),
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (!imageDataUrl.isNullOrBlank()) {
+                data["imageDataUrl"] = imageDataUrl.trim()
+            }
+            ref.set(data).await()
+            if (status == NewsStatus.PUBLISHED) {
+                createNotification(title.trim(), cleanSummary, NotificationType.ACTUALITE, "ALL")
+                logAudit(uid, authorName, "PUBLISH_NEWS", "news", ref.id, title.trim())
+                syncPublicStats()
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.CREATE, "news")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun moderateNews(
+        newsId: String,
+        newsTitle: String,
+        newStatus: NewsStatus,
+        reviewNote: String?,
+        actorName: String,
+        pinned: Boolean = false
+    ): Result<Unit> {
+        val uid = try { requireUserId() } catch (e: Exception) { return Result.failure(e) }
+        return try {
+            val updates = mutableMapOf<String, Any>(
+                "status" to newStatus.name,
+                "reviewedBy" to actorName.trim(),
+                "pinned" to (pinned && newStatus == NewsStatus.PUBLISHED),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (!reviewNote.isNullOrBlank()) {
+                updates["reviewNote"] = reviewNote.trim().take(400)
+            }
+            db.collection("news").document(newsId).update(updates).await()
+            val action = when (newStatus) {
+                NewsStatus.PUBLISHED -> "APPROVE_NEWS"
+                NewsStatus.FLAGGED -> "FLAG_NEWS"
+                NewsStatus.REJECTED -> "REJECT_NEWS"
+                NewsStatus.PENDING -> "RESET_NEWS"
+            }
+            logAudit(uid, actorName, action, "news", newsId, "$newsTitle (${newStatus.label})")
+            if (newStatus == NewsStatus.PUBLISHED) {
+                createNotification("Annonce publiée", newsTitle, NotificationType.ACTUALITE, "ALL")
+            }
+            syncPublicStats()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "news/$newsId")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteNews(newsId: String, title: String, actorName: String): Result<Unit> {
+        val uid = try { requireUserId() } catch (e: Exception) { return Result.failure(e) }
+        return try {
+            db.collection("news").document(newsId).delete().await()
+            logAudit(uid, actorName, "DELETE_NEWS", "news", newsId, title)
+            syncPublicStats()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, "news/$newsId")
             Result.failure(e)
         }
     }
@@ -1004,6 +1091,7 @@ class JcbRepository(
                     "category" to "COMMUNIQUE",
                     "authorName" to actorName,
                     "authorId" to adminUid,
+                    "status" to "PUBLISHED",
                     "pinned" to true,
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()

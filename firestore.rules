@@ -22,6 +22,18 @@ service cloud.firestore {
         exists(/databases/$(database)/documents/admins/$(request.auth.uid))
       );
     }
+    function hasActiveRole(roles) {
+      return isSignedIn() &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status == 'ACTIVE' &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role in roles;
+    }
+    function isSgOrAdmin() {
+      return isAdmin() || hasActiveRole(['SECRETARY_GENERAL', 'DEPUTY_SECRETARY_GENERAL', 'PRESIDENT', 'SUPER_ADMIN']);
+    }
+    function isCommOfficer() {
+      return hasActiveRole(['COMMUNICATION_OFFICER']);
+    }
     function isOptString(data, key, maxLen) {
       return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
     }
@@ -38,7 +50,7 @@ service cloud.firestore {
         isOptString(data, 'email', 160) &&
         data.commune is string && data.commune.size() >= 2 && data.commune.size() <= 80 &&
         data.sectionId is string && data.sectionId.size() >= 1 && data.sectionId.size() <= 64 &&
-        data.role in ['MEMBER', 'SECTION_LEADER', 'ADVISOR', 'CONTROL_COMMITTEE', 'STATUTORY_AUDITOR', 'DEPUTY_TREASURER', 'TREASURER', 'DEPUTY_SECRETARY_GENERAL', 'SECRETARY_GENERAL', 'VICE_PRESIDENT', 'PRESIDENT', 'SUPER_ADMIN'] &&
+        data.role in ['MEMBER', 'SECTION_LEADER', 'COMMUNICATION_OFFICER', 'ADVISOR', 'CONTROL_COMMITTEE', 'STATUTORY_AUDITOR', 'DEPUTY_TREASURER', 'TREASURER', 'DEPUTY_SECRETARY_GENERAL', 'SECRETARY_GENERAL', 'VICE_PRESIDENT', 'PRESIDENT', 'SUPER_ADMIN'] &&
         data.status in ['PENDING', 'ACTIVE', 'REJECTED', 'SUSPENDED', 'DISABLED'] &&
         isOptString(data, 'memberNumber', 40) &&
         isOptString(data, 'fonction', 100) &&
@@ -95,7 +107,17 @@ service cloud.firestore {
         data.category in ['COMMUNIQUE', 'ANNONCE', 'CONVOCATION', 'RAPPORT', 'ACTUALITE'] &&
         data.authorName is string && data.authorName.size() >= 2 && data.authorName.size() <= 120 &&
         data.authorId is string && data.authorId.size() >= 1 && data.authorId.size() <= 128 &&
+        isOptString(data, 'authorRole', 40) &&
         isOptString(data, 'sectionId', 64) &&
+        (!('imageDataUrl' in data) || (
+          data.imageDataUrl is string &&
+          data.imageDataUrl.size() <= 300000 &&
+          (data.imageDataUrl.matches('^data:image/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$') ||
+           data.imageDataUrl.matches('^https://.+'))
+        )) &&
+        (!('status' in data) || data.status in ['PENDING', 'PUBLISHED', 'FLAGGED', 'REJECTED']) &&
+        isOptString(data, 'reviewedBy', 120) &&
+        isOptString(data, 'reviewNote', 400) &&
         data.pinned is bool &&
         isValidTimestampBound(data.createdAt) &&
         isValidTimestampBound(data.updatedAt);
@@ -321,16 +343,37 @@ service cloud.firestore {
     }
 
     match /news/{newsId} {
-      allow get: if isValidId(newsId) && isSignedIn();
-      allow list: if isSignedIn();
-      allow create: if isValidId(newsId) && isAdmin() && isValidNews(incoming()) &&
+      allow get: if isValidId(newsId) && (
+        (!('status' in existing()) || existing().status == 'PUBLISHED') ||
+        isSgOrAdmin() ||
+        (isSignedIn() && existing().authorId == request.auth.uid)
+      );
+      allow list: if resource.data.status == 'PUBLISHED' ||
+        isSgOrAdmin() ||
+        (isSignedIn() && resource.data.authorId == request.auth.uid);
+      allow create: if isValidId(newsId) && isSignedIn() && isValidNews(incoming()) &&
         incoming().authorId == request.auth.uid &&
         incoming().keys().hasAll(['title', 'summary', 'content', 'category', 'authorName', 'authorId', 'pinned', 'createdAt', 'updatedAt']) &&
-        incoming().keys().hasOnly(['title', 'summary', 'content', 'category', 'authorName', 'authorId', 'sectionId', 'pinned', 'createdAt', 'updatedAt']);
-      allow update: if isValidId(newsId) && isAdmin() && isValidNews(incoming()) &&
+        incoming().keys().hasOnly(['title', 'summary', 'content', 'category', 'authorName', 'authorId', 'authorRole', 'sectionId', 'imageDataUrl', 'status', 'reviewedBy', 'reviewNote', 'pinned', 'createdAt', 'updatedAt']) &&
+        (
+          isSgOrAdmin() ||
+          (isCommOfficer() && incoming().status == 'PENDING' && incoming().pinned == false && !('reviewedBy' in incoming()) && !('reviewNote' in incoming()))
+        );
+      allow update: if isValidId(newsId) && isSignedIn() && isValidNews(incoming()) &&
         incoming().authorId == existing().authorId &&
-        incoming().createdAt == existing().createdAt;
-      allow delete: if isValidId(newsId) && isAdmin();
+        incoming().createdAt == existing().createdAt &&
+        (
+          isSgOrAdmin() ||
+          (
+            isCommOfficer() &&
+            existing().authorId == request.auth.uid &&
+            existing().status in ['PENDING', 'FLAGGED', 'REJECTED'] &&
+            incoming().status == 'PENDING' &&
+            incoming().pinned == false &&
+            !incoming().diff(existing()).affectedKeys().hasAny(['reviewedBy', 'reviewNote'])
+          )
+        );
+      allow delete: if isValidId(newsId) && isSgOrAdmin();
     }
 
     match /contributions/{contributionId} {

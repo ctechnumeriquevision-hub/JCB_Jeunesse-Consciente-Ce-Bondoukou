@@ -71,9 +71,11 @@ import com.example.data.Activity
 import com.example.data.ExecutiveMember
 import com.example.data.JcbReferenceData
 import com.example.data.NewsItem
+import com.example.data.NewsStatus
 import com.example.data.PublicStats
 import com.example.ui.components.JcbAnimatedLogo
 import com.example.ui.components.JcbDrawableImage
+import com.example.ui.components.JcbNewsImage
 import com.example.ui.components.JcbSectionHeader
 import com.example.ui.components.JcbStatusBadge
 import com.example.ui.theme.JcbEmerald
@@ -102,7 +104,8 @@ fun PublicHomeScreen(
     onOpenProfile: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val displayedNews = if (isSignedIn) newsItems else JcbReferenceData.PUBLIC_NEWS_PREVIEW
+    val publishedNews = newsItems.filter { it.statusEnum == NewsStatus.PUBLISHED }
+    val displayedNews = if (publishedNews.isNotEmpty()) publishedNews else if (isSignedIn) emptyList() else JcbReferenceData.PUBLIC_NEWS_PREVIEW
     val displayedActivities = if (isSignedIn) activities else JcbReferenceData.PUBLIC_ACTIVITIES_PREVIEW
     val displayedBoard = if (isSignedIn && executiveMembers.isNotEmpty()) executiveMembers else JcbReferenceData.PUBLIC_EXECUTIVE_ROLES
 
@@ -624,9 +627,9 @@ fun PublicHomeScreen(
                         )
                     }
                 }
-                if (!isSignedIn) {
+                if (!isSignedIn && publishedNews.isEmpty()) {
                     Text(
-                        text = "Présentation institutionnelle — connectez-vous pour lire les publications en direct.",
+                        text = "Présentation institutionnelle — connectez-vous pour accéder à l'ensemble des modules.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -647,26 +650,37 @@ fun PublicHomeScreen(
                                 .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(16.dp))
                                 .clickable(onClick = onOpenHub)
                         ) {
-                            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Row(
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    JcbStatusBadge(
-                                        label = news.categoryEnum.label,
-                                        containerColor = MaterialTheme.colorScheme.primaryContainer,
-                                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                            Column {
+                                if (!news.imageDataUrl.isNullOrBlank()) {
+                                    JcbNewsImage(
+                                        imageDataUrl = news.imageDataUrl,
+                                        contentDescription = news.title,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .aspectRatio(16f / 9f)
                                     )
-                                    Text(news.authorName, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
-                                Text(news.title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
-                                Text(
-                                    news.summary,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis
-                                )
+                                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        JcbStatusBadge(
+                                            label = news.categoryEnum.label,
+                                            containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                                        )
+                                        Text(news.authorName, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                    Text(news.title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
+                                    Text(
+                                        news.summary,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                             }
                         }
                     }

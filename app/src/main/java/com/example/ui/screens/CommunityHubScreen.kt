@@ -1,7 +1,11 @@
 package com.example.ui.screens
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -9,6 +13,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -19,16 +24,19 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AccountBalance
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.CalendarMonth
+import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material.icons.outlined.Flag
 import androidx.compose.material.icons.outlined.Gavel
 import androidx.compose.material.icons.outlined.Groups
+import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material.icons.outlined.PushPin
@@ -50,11 +58,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.data.Activity
@@ -63,15 +73,19 @@ import com.example.data.ExecutiveMember
 import com.example.data.JcbDocument
 import com.example.data.JcbOfficialTexts
 import com.example.data.JcbReferenceData
+import com.example.data.LogoImageEncoder
 import com.example.data.NewsCategory
 import com.example.data.NewsItem
+import com.example.data.NewsStatus
 import com.example.data.Section
 import com.example.ui.components.JcbEmptyState
+import com.example.ui.components.JcbNewsImage
 import com.example.ui.components.JcbSectionHeader
 import com.example.ui.components.JcbStatusBadge
 import com.example.ui.theme.JcbForestDark
 import com.example.ui.theme.JcbGold
 import com.example.ui.theme.JcbThemeTokens
+import kotlinx.coroutines.launch
 
 private enum class HubTab(val label: String) {
     NEWS("Actualités"),
@@ -85,6 +99,8 @@ private enum class HubTab(val label: String) {
 fun CommunityHubScreen(
     isSignedIn: Boolean,
     isAdmin: Boolean,
+    canModerateNews: Boolean = false,
+    isCommOfficer: Boolean = false,
     memberName: String,
     memberNumber: String?,
     newsList: List<NewsItem>,
@@ -93,7 +109,9 @@ fun CommunityHubScreen(
     documents: List<JcbDocument>,
     executiveBoard: List<ExecutiveMember>,
     onRegisterAttendance: (String) -> Unit,
-    onPublishNews: (String, String, String, NewsCategory, Boolean) -> Unit,
+    onPublishNews: (title: String, summary: String, content: String, category: NewsCategory, pinned: Boolean, imageDataUrl: String?) -> Unit,
+    onModerateNews: (newsId: String, title: String, newStatus: NewsStatus, reviewNote: String?, pinned: Boolean) -> Unit = { _, _, _, _, _ -> },
+    onDeleteNews: (newsId: String, title: String) -> Unit = { _, _ -> },
     onCreateActivity: (String, String, ActivityType, String, String, String, String) -> Unit,
     onSignInPrompt: () -> Unit,
     modifier: Modifier = Modifier
@@ -101,6 +119,7 @@ fun CommunityHubScreen(
     var selectedTab by remember { mutableStateOf(HubTab.NEWS) }
     var showNewsDialog by remember { mutableStateOf(false) }
     var showActivityDialog by remember { mutableStateOf(false) }
+    var moderatingItem by remember { mutableStateOf<Pair<NewsItem, NewsStatus>?>(null) }
     var expandStatutes by remember { mutableStateOf(false) }
     var expandBylaws by remember { mutableStateOf(false) }
     var expandSanctions by remember { mutableStateOf(false) }
@@ -154,6 +173,20 @@ fun CommunityHubScreen(
             ) {
                 when (selectedTab) {
                     HubTab.NEWS -> {
+                        if (isCommOfficer && !canModerateNews) {
+                            item {
+                                Card(
+                                    shape = RoundedCornerShape(16.dp),
+                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Text("Espace Chargé de Communication", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSecondaryContainer)
+                                        Text("Appuyez sur + pour proposer une annonce (image + titre + texte). Le Secrétariat Général validera sa mise en ligne.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSecondaryContainer)
+                                    }
+                                }
+                            }
+                        }
                         if (shownNews.isEmpty()) {
                             item {
                                 JcbEmptyState(
@@ -163,6 +196,7 @@ fun CommunityHubScreen(
                             }
                         } else {
                             items(shownNews, key = { it.id }) { item ->
+                                val st = item.statusEnum
                                 Card(
                                     shape = RoundedCornerShape(16.dp),
                                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -170,22 +204,82 @@ fun CommunityHubScreen(
                                         .fillMaxWidth()
                                         .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(16.dp))
                                 ) {
-                                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            JcbStatusBadge(
-                                                label = item.categoryEnum.label,
-                                                containerColor = MaterialTheme.colorScheme.primaryContainer,
-                                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                                    Column {
+                                        if (!item.imageDataUrl.isNullOrBlank()) {
+                                            JcbNewsImage(
+                                                imageDataUrl = item.imageDataUrl,
+                                                contentDescription = item.title,
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .aspectRatio(16f / 9f)
                                             )
-                                            if (item.pinned) {
-                                                Icon(Icons.Outlined.PushPin, contentDescription = "Épinglé", tint = MaterialTheme.colorScheme.onSecondaryContainer, modifier = Modifier.size(16.dp))
-                                            }
-                                            Spacer(Modifier.weight(1f))
-                                            Text(item.authorName, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                         }
-                                        Text(item.title, style = MaterialTheme.typography.titleMedium, color = ext.headingColor)
-                                        Text(item.summary, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                        Text(item.content, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface)
+                                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                JcbStatusBadge(
+                                                    label = item.categoryEnum.label,
+                                                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                                                )
+                                                if (canModerateNews || isCommOfficer || st != NewsStatus.PUBLISHED) {
+                                                    val (bg, fg) = when (st) {
+                                                        NewsStatus.PUBLISHED -> MaterialTheme.colorScheme.primaryContainer to MaterialTheme.colorScheme.onPrimaryContainer
+                                                        NewsStatus.PENDING -> MaterialTheme.colorScheme.secondaryContainer to MaterialTheme.colorScheme.onSecondaryContainer
+                                                        NewsStatus.FLAGGED -> MaterialTheme.colorScheme.tertiaryContainer to MaterialTheme.colorScheme.onTertiaryContainer
+                                                        NewsStatus.REJECTED -> MaterialTheme.colorScheme.errorContainer to MaterialTheme.colorScheme.onErrorContainer
+                                                    }
+                                                    JcbStatusBadge(st.label, bg, fg)
+                                                }
+                                                if (item.pinned) {
+                                                    Icon(Icons.Outlined.PushPin, contentDescription = "Épinglé", tint = MaterialTheme.colorScheme.onSecondaryContainer, modifier = Modifier.size(16.dp))
+                                                }
+                                                Spacer(Modifier.weight(1f))
+                                                Text(item.authorName, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            }
+                                            Text(item.title, style = MaterialTheme.typography.titleMedium, color = ext.headingColor)
+                                            Text(item.summary, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            Text(item.content, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface)
+                                            if (!item.reviewNote.isNullOrBlank() && (canModerateNews || isCommOfficer)) {
+                                                Text(
+                                                    text = "Note SG (${item.reviewedBy ?: "SG"}) : ${item.reviewNote}",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.error
+                                                )
+                                            }
+                                            if (canModerateNews) {
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                                ) {
+                                                    if (st != NewsStatus.PUBLISHED) {
+                                                        Button(
+                                                            onClick = { onModerateNews(item.id, item.title, NewsStatus.PUBLISHED, null, false) },
+                                                            colors = ButtonDefaults.buttonColors(
+                                                                containerColor = MaterialTheme.colorScheme.primary,
+                                                                contentColor = MaterialTheme.colorScheme.onPrimary
+                                                            )
+                                                        ) { Text("Accepter") }
+                                                    }
+                                                    OutlinedButton(
+                                                        onClick = { moderatingItem = item to NewsStatus.FLAGGED }
+                                                    ) {
+                                                        Icon(Icons.Outlined.Flag, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                        Spacer(Modifier.width(4.dp))
+                                                        Text("Signaler")
+                                                    }
+                                                    if (st != NewsStatus.REJECTED) {
+                                                        OutlinedButton(
+                                                            onClick = { moderatingItem = item to NewsStatus.REJECTED }
+                                                        ) { Text("Refuser") }
+                                                    }
+                                                    OutlinedButton(
+                                                        onClick = { onDeleteNews(item.id, item.title) }
+                                                    ) {
+                                                        Icon(Icons.Outlined.Delete, contentDescription = "Supprimer", modifier = Modifier.size(16.dp))
+                                                    }
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -563,7 +657,7 @@ fun CommunityHubScreen(
             }
         }
 
-        if (isAdmin && (selectedTab == HubTab.NEWS || selectedTab == HubTab.ACTIVITIES)) {
+        if ((selectedTab == HubTab.NEWS && (canModerateNews || isCommOfficer)) || (selectedTab == HubTab.ACTIVITIES && isAdmin)) {
             FloatingActionButton(
                 onClick = { if (selectedTab == HubTab.NEWS) showNewsDialog = true else showActivityDialog = true },
                 containerColor = MaterialTheme.colorScheme.primary,
@@ -580,11 +674,44 @@ fun CommunityHubScreen(
 
     if (showNewsDialog) {
         PublishNewsDialog(
+            canPublishDirectly = canModerateNews,
             onDismiss = { showNewsDialog = false },
-            onSubmit = { title, summary, content, cat ->
-                onPublishNews(title, summary, content, cat, false)
+            onSubmit = { title, summary, content, cat, imgUrl ->
+                onPublishNews(title, summary, content, cat, false, imgUrl)
                 showNewsDialog = false
             }
+        )
+    }
+    moderatingItem?.let { (newsItem, targetStatus) ->
+        var note by remember(newsItem.id, targetStatus) { mutableStateOf(newsItem.reviewNote.orEmpty()) }
+        AlertDialog(
+            onDismissRequest = { moderatingItem = null },
+            title = { Text(if (targetStatus == NewsStatus.FLAGGED) "Signaler l'annonce" else "Refuser l'annonce") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(newsItem.title, style = MaterialTheme.typography.titleSmall)
+                    OutlinedTextField(
+                        value = note,
+                        onValueChange = { note = it },
+                        label = { Text("Motif / remarque du SG") },
+                        minLines = 2,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onModerateNews(newsItem.id, newsItem.title, targetStatus, note.ifBlank { null }, false)
+                        moderatingItem = null
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary
+                    )
+                ) { Text(if (targetStatus == NewsStatus.FLAGGED) "Signaler" else "Refuser") }
+            },
+            dismissButton = { TextButton(onClick = { moderatingItem = null }) { Text("Annuler") } }
         )
     }
     if (showActivityDialog) {
@@ -600,22 +727,64 @@ fun CommunityHubScreen(
 
 @Composable
 private fun PublishNewsDialog(
+    canPublishDirectly: Boolean,
     onDismiss: () -> Unit,
-    onSubmit: (String, String, String, NewsCategory) -> Unit
+    onSubmit: (String, String, String, NewsCategory, String?) -> Unit
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var title by remember { mutableStateOf("") }
     var summary by remember { mutableStateOf("") }
     var content by remember { mutableStateOf("") }
-    var category by remember { mutableStateOf(NewsCategory.COMMUNIQUE) }
+    var category by remember { mutableStateOf(NewsCategory.ANNONCE) }
+    var imageDataUrl by remember { mutableStateOf<String?>(null) }
+    var imageError by remember { mutableStateOf<String?>(null) }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val res = LogoImageEncoder.encodeAnnouncementUriToDataUrl(context, uri)
+                res.onSuccess {
+                    imageDataUrl = it
+                    imageError = null
+                }.onFailure {
+                    imageError = it.message ?: "Impossible de charger l'image."
+                }
+            }
+        }
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Publier une information officielle") },
+        title = { Text(if (canPublishDirectly) "Publier une annonce officielle" else "Proposer une annonce au SG") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(title, { title = it }, label = { Text("Titre") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(summary, { summary = it }, label = { Text("Résumé") }, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(content, { content = it }, label = { Text("Contenu complet") }, minLines = 3, modifier = Modifier.fillMaxWidth())
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (!imageDataUrl.isNullOrBlank()) {
+                    JcbNewsImage(
+                        imageDataUrl = imageDataUrl,
+                        contentDescription = "Aperçu de l'annonce",
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .aspectRatio(16f / 9f)
+                            .clip(RoundedCornerShape(10.dp))
+                    )
+                }
+                OutlinedButton(
+                    onClick = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Outlined.Image, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(if (imageDataUrl == null) "Importer une image" else "Changer l'image")
+                }
+                imageError?.let {
+                    Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                }
+                OutlinedTextField(title, { title = it }, label = { Text("Titre de l'annonce *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(summary, { summary = it }, label = { Text("Résumé court (optionnel)") }, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(content, { content = it }, label = { Text("Texte de l'événement / annonce *") }, minLines = 3, modifier = Modifier.fillMaxWidth())
                 Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     NewsCategory.entries.forEach { cat ->
                         FilterChip(
@@ -629,12 +798,17 @@ private fun PublishNewsDialog(
         },
         confirmButton = {
             Button(
-                onClick = { if (title.trim().length >= 3 && summary.trim().length >= 3 && content.trim().length >= 5) onSubmit(title, summary, content, category) },
+                onClick = {
+                    val cleanSummary = summary.trim().ifBlank { content.trim().take(180) }
+                    if (title.trim().length >= 3 && cleanSummary.length >= 3 && content.trim().length >= 5) {
+                        onSubmit(title, cleanSummary, content, category, imageDataUrl)
+                    }
+                },
                 colors = ButtonDefaults.buttonColors(
                     containerColor = MaterialTheme.colorScheme.primary,
                     contentColor = MaterialTheme.colorScheme.onPrimary
                 )
-            ) { Text("Publier") }
+            ) { Text(if (canPublishDirectly) "Publier" else "Soumettre au SG") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Annuler") } }
     )

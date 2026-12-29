@@ -444,3 +444,133 @@ test("Official JCB governance roles: admin assigns valid roles; invalid roles re
     })
   );
 });
+
+test("News moderation: comm officer submits PENDING only; SG flags/rejects/publishes; public reads PUBLISHED only", async () => {
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const commUid = "comm_001";
+  const sgUid = "sg_001";
+  const commDb = testEnv.authenticatedContext(commUid).firestore();
+  const sgDb = testEnv.authenticatedContext(sgUid).firestore();
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID, {
+    email: ADMIN_EMAIL,
+    email_verified: true,
+  }).firestore();
+  const ts = pastDate();
+
+  // Seed ACTIVE communication officer and ACTIVE secretary general
+  await assertSucceeds(
+    adminDb.collection("users").doc(commUid).set({
+      userId: commUid,
+      nom: "Kone",
+      prenoms: "Mariam",
+      telephone: "+2250700000010",
+      commune: "Bondoukou",
+      sectionId: "sec_bdk_centre",
+      role: "COMMUNICATION_OFFICER",
+      status: "ACTIVE",
+      consentAccepted: true,
+      notificationsEnabled: true,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("users").doc(sgUid).set({
+      userId: sgUid,
+      nom: "Bamba",
+      prenoms: "Issa",
+      telephone: "+2250700000011",
+      commune: "Bondoukou",
+      sectionId: "sec_bdk_centre",
+      role: "SECRETARY_GENERAL",
+      status: "ACTIVE",
+      consentAccepted: true,
+      notificationsEnabled: true,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Comm officer CANNOT publish directly as PUBLISHED or pinned
+  await assertFails(
+    commDb.collection("news").doc("news_bad").set({
+      title: "Annonce directe interdite",
+      summary: "Tentative de publication sans validation SG.",
+      content: "Contenu complet d'une annonce non validée.",
+      category: "ANNONCE",
+      authorName: "Mariam Kone",
+      authorId: commUid,
+      status: "PUBLISHED",
+      pinned: false,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Comm officer submits PENDING with valid image data URL -> ALLOWED
+  await assertSucceeds(
+    commDb.collection("news").doc("news_comm_1").set({
+      title: "Grande journée citoyenne à Zanzan",
+      summary: "Mobilisation des jeunes de Bondoukou ce samedi.",
+      content: "Rendez-vous dès 08h00 au siège social quartier Zanzan résidentiel.",
+      category: "ANNONCE",
+      authorName: "Mariam Kone",
+      authorId: commUid,
+      authorRole: "COMMUNICATION_OFFICER",
+      imageDataUrl: "data:image/jpeg;base64,/9j/4AAQSkZJRg==",
+      status: "PENDING",
+      pinned: false,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Unauthenticated cannot read PENDING news
+  await assertFails(unauthDb.collection("news").doc("news_comm_1").get());
+
+  // SG flags the announcement -> ALLOWED
+  await assertSucceeds(
+    sgDb.collection("news").doc("news_comm_1").update({
+      status: "FLAGGED",
+      reviewedBy: "Issa Bamba (SG)",
+      reviewNote: "Merci de préciser l'heure de fin.",
+      updatedAt: pastDate(1000),
+    })
+  );
+
+  // Comm officer resubmits as PENDING -> ALLOWED
+  await assertSucceeds(
+    commDb.collection("news").doc("news_comm_1").update({
+      content: "Rendez-vous de 08h00 à 12h00 au siège social quartier Zanzan résidentiel.",
+      status: "PENDING",
+      updatedAt: pastDate(500),
+    })
+  );
+
+  // SG accepts & publishes -> ALLOWED, now unauth query for PUBLISHED succeeds
+  await assertSucceeds(
+    sgDb.collection("news").doc("news_comm_1").update({
+      status: "PUBLISHED",
+      reviewedBy: "Issa Bamba (SG)",
+      pinned: true,
+      updatedAt: pastDate(100),
+    })
+  );
+  await assertSucceeds(
+    unauthDb.collection("news").where("status", "==", "PUBLISHED").get()
+  );
+
+  // Comm officer cannot delete
+  await assertFails(commDb.collection("news").doc("news_comm_1").delete());
+
+  // SG can reject or delete
+  await assertSucceeds(
+    sgDb.collection("news").doc("news_comm_1").update({
+      status: "REJECTED",
+      reviewNote: "Doublon.",
+      updatedAt: pastDate(50),
+    })
+  );
+  await assertSucceeds(sgDb.collection("news").doc("news_comm_1").delete());
+});
+

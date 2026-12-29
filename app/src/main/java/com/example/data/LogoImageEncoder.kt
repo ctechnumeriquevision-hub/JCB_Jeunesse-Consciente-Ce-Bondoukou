@@ -57,6 +57,37 @@ object LogoImageEncoder {
         }
     }
 
+    suspend fun encodeAnnouncementUriToDataUrl(context: Context, uri: Uri): Result<String> = withContext(Dispatchers.IO) {
+        try {
+            val resolver = context.contentResolver
+            val original = resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
+                ?: return@withContext Result.failure(IllegalArgumentException("Impossible de lire l'image sélectionnée."))
+
+            val scaled = scaleDown(original, 720)
+            if (scaled !== original) {
+                original.recycle()
+            }
+
+            var quality = 82
+            while (quality >= 35) {
+                val jpgBytes = ByteArrayOutputStream().use { out ->
+                    scaled.compress(Bitmap.CompressFormat.JPEG, quality, out)
+                    out.toByteArray()
+                }
+                val jpgUrl = "data:image/jpeg;base64," + Base64.encodeToString(jpgBytes, Base64.NO_WRAP)
+                if (jpgUrl.length <= MAX_DATA_URL_CHARS) {
+                    scaled.recycle()
+                    return@withContext Result.success(jpgUrl)
+                }
+                quality -= 10
+            }
+            scaled.recycle()
+            Result.failure(IllegalStateException("Image trop volumineuse. Choisissez une image plus légère."))
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
     fun decodeDataUrl(dataUrl: String?): Bitmap? {
         if (dataUrl.isNullOrBlank() || !dataUrl.startsWith("data:image/")) return null
         val commaIndex = dataUrl.indexOf(',')

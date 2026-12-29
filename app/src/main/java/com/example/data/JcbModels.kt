@@ -9,6 +9,7 @@ import com.google.firebase.firestore.ServerTimestamp
 enum class JcbRole(val label: String) {
     MEMBER("Membre"),
     SECTION_LEADER("Responsable de section"),
+    COMMUNICATION_OFFICER("Chargé de Communication"),
     ADVISOR("Conseiller"),
     CONTROL_COMMITTEE("Comité de Contrôle"),
     STATUTORY_AUDITOR("Commissaire aux Comptes"),
@@ -23,6 +24,18 @@ enum class JcbRole(val label: String) {
     companion object {
         fun fromRaw(raw: String): JcbRole =
             entries.firstOrNull { it.name == raw } ?: MEMBER
+    }
+}
+
+enum class NewsStatus(val label: String) {
+    PENDING("En attente"),
+    PUBLISHED("Publiée"),
+    FLAGGED("Signalée"),
+    REJECTED("Refusée");
+
+    companion object {
+        fun fromRaw(raw: String?): NewsStatus =
+            entries.firstOrNull { it.name == raw } ?: PUBLISHED
     }
 }
 
@@ -236,12 +249,18 @@ data class NewsItem(
     val category: String = "ACTUALITE",
     val authorName: String = "",
     val authorId: String = "",
+    val authorRole: String? = null,
     val sectionId: String? = null,
+    val imageDataUrl: String? = null,
+    val status: String = "PUBLISHED",
+    val reviewedBy: String? = null,
+    val reviewNote: String? = null,
     val pinned: Boolean = false,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
     val categoryEnum: NewsCategory get() = NewsCategory.fromRaw(category)
+    val statusEnum: NewsStatus get() = NewsStatus.fromRaw(status)
 }
 
 @Keep

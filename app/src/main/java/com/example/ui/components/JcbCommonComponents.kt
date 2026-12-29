@@ -182,6 +182,38 @@ fun JcbAnimatedLogo(
 }
 
 @Composable
+fun JcbNewsImage(
+    imageDataUrl: String?,
+    contentDescription: String,
+    modifier: Modifier = Modifier,
+    contentScale: ContentScale = ContentScale.Crop
+) {
+    val clean = imageDataUrl?.trim().orEmpty()
+    if (clean.isBlank()) return
+    val decodedBitmap = remember(clean) {
+        if (clean.startsWith("data:image/")) LogoImageEncoder.decodeDataUrl(clean) else null
+    }
+    when {
+        decodedBitmap != null -> {
+            Image(
+                bitmap = decodedBitmap.asImageBitmap(),
+                contentDescription = contentDescription,
+                contentScale = contentScale,
+                modifier = modifier
+            )
+        }
+        clean.startsWith("https://") -> {
+            AsyncImage(
+                model = clean,
+                contentDescription = contentDescription,
+                contentScale = contentScale,
+                modifier = modifier
+            )
+        }
+    }
+}
+
+@Composable
 fun JcbStatusBadge(
     label: String,
     containerColor: Color,
