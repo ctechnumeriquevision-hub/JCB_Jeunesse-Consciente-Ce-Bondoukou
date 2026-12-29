@@ -3,6 +3,10 @@ import {
   getAuth,
   GoogleAuthProvider,
   signInWithPopup,
+  signInWithRedirect,
+  getRedirectResult,
+  setPersistence,
+  browserLocalPersistence,
   signOut,
   onAuthStateChanged,
 } from "https://www.gstatic.com/firebasejs/11.1.0/firebase-auth.js";
@@ -81,6 +85,10 @@ const app = initializeApp(FIREBASE_CONFIG);
 const auth = getAuth(app);
 const db = getFirestore(app, DATABASE_ID);
 const googleProvider = new GoogleAuthProvider();
+googleProvider.setCustomParameters({ prompt: "select_account" });
+
+// Keep Google session persistent across reloads on the web portal
+setPersistence(auth, browserLocalPersistence).catch(() => {});
 
 // State
 const state = {
@@ -89,6 +97,8 @@ const state = {
   adminSub: "overview",
   projectCategory: "",
   memberSearch: "",
+  authError: "",
+  syncStatus: "connecting",
   user: null,
   isAdmin: false,
   profile: null,
@@ -185,18 +195,38 @@ document.getElementById("themeToggleBtn").addEventListener("click", () => {
 
 // Public live listeners (safe unauthenticated single-doc reads)
 onSnapshot(doc(db, "public_config", "branding"), (snap) => {
+  state.syncStatus = "live";
   state.branding = snap.exists() ? snap.data() : null;
   const key = `${state.branding?.logoVersion ?? 0}:${(state.branding?.logoDataUrl ?? "").slice(0, 32)}`;
   const changed = state.lastLogoKey !== null && state.lastLogoKey !== key;
   state.lastLogoKey = key;
   renderLogoInto(document.getElementById("headerLogoRing"), null, changed);
   if (state.tab === "admin" || state.tab === "profile" || state.tab === "home") render();
-}, () => {});
+}, (err) => {
+  state.syncStatus = "error";
+  console.warn("Branding listener error:", err);
+  if (state.tab === "home") render();
+});
 
 onSnapshot(doc(db, "public_stats", "summary"), (snap) => {
+  state.syncStatus = "live";
   state.publicStats = snap.exists() ? snap.data() : null;
   if (state.tab === "home") render();
-}, () => {});
+}, (err) => {
+  console.warn("Public stats listener error:", err);
+});
+
+function onDbError(label) {
+  return (err) => {
+    console.warn(`Firestore error (${label}):`, err);
+    if (err?.code === "permission-denied") {
+      showToast(`Accès refusé par les règles (${label}). Vérifiez votre compte Google.`);
+    } else if (err?.code === "unavailable") {
+      state.syncStatus = "error";
+      showToast("Connexion à la base de données interrompue.");
+    }
+  };
+}
 
 function clearPrivateListeners() {
   state.privateUnsubs.forEach((u) => u());
@@ -225,23 +255,23 @@ function attachPrivateListeners(user, isAdmin) {
   track(onSnapshot(doc(db, "users", user.uid), (s) => {
     state.profile = s.exists() ? { id: s.id, ...s.data() } : null;
     render();
-  }));
+  }, onDbError("profil")));
   track(onSnapshot(collection(db, "sections"), (s) => {
     state.sections = s.docs.map((d) => ({ id: d.id, ...d.data() }));
     render();
-  }));
+  }, onDbError("sections")));
   track(onSnapshot(collection(db, "executive_board"), (s) => {
     state.board = s.docs.map((d) => ({ id: d.id, ...d.data() })).sort((a, b) => (a.orderIndex ?? 0) - (b.orderIndex ?? 0));
     render();
-  }));
+  }, onDbError("bureau")));
   track(onSnapshot(collection(db, "news"), (s) => {
     state.news = s.docs.map((d) => ({ id: d.id, ...d.data() }));
     render();
-  }));
+  }, onDbError("actualités")));
   track(onSnapshot(collection(db, "activities"), (s) => {
     state.activities = s.docs.map((d) => ({ id: d.id, ...d.data() }));
     render();
-  }));
+  }, onDbError("activités")));
 
   const docsQ = isAdmin
     ? collection(db, "documents")
@@ -249,7 +279,7 @@ function attachPrivateListeners(user, isAdmin) {
   track(onSnapshot(docsQ, (s) => {
     state.documents = s.docs.map((d) => ({ id: d.id, ...d.data() }));
     render();
-  }));
+  }, onDbError("documents")));
 
   const contribsQ = isAdmin
     ? collection(db, "contributions")
@@ -257,29 +287,29 @@ function attachPrivateListeners(user, isAdmin) {
   track(onSnapshot(contribsQ, (s) => {
     state.contributions = s.docs.map((d) => ({ id: d.id, ...d.data() }));
     render();
-  }));
+  }, onDbError("cotisations")));
 
   if (isAdmin) {
     track(onSnapshot(collection(db, "projects"), (s) => {
       state.projects = s.docs.map((d) => ({ id: d.id, ...d.data() }));
       render();
-    }));
+    }, onDbError("projets")));
     track(onSnapshot(collection(db, "users"), (s) => {
       state.allUsers = s.docs.map((d) => ({ id: d.id, ...d.data() }));
       render();
-    }));
+    }, onDbError("membres")));
     track(onSnapshot(collection(db, "membership_requests"), (s) => {
       state.requests = s.docs.map((d) => ({ id: d.id, ...d.data() }));
       render();
-    }));
+    }, onDbError("demandes")));
     track(onSnapshot(collection(db, "audit_logs"), (s) => {
       state.auditLogs = s.docs.map((d) => ({ id: d.id, ...d.data() }));
       render();
-    }));
+    }, onDbError("audit")));
     track(onSnapshot(collection(db, "notifications"), (s) => {
       state.notifications = s.docs.map((d) => ({ id: d.id, ...d.data() }));
       render();
-    }));
+    }, onDbError("notifications")));
   } else {
     let own = [], pub = [];
     const mergeProjects = () => {
@@ -291,29 +321,63 @@ function attachPrivateListeners(user, isAdmin) {
     track(onSnapshot(query(collection(db, "projects"), where("authorId", "==", user.uid)), (s) => {
       own = s.docs.map((d) => ({ id: d.id, ...d.data() }));
       mergeProjects();
-    }));
+    }, onDbError("mes projets")));
     track(onSnapshot(query(collection(db, "projects"), where("status", "in", ["APPROUVE", "EN_COURS", "TERMINE"])), (s) => {
       pub = s.docs.map((d) => ({ id: d.id, ...d.data() }));
       mergeProjects();
-    }));
+    }, onDbError("projets publics")));
     track(onSnapshot(query(collection(db, "notifications"), where("targetUserId", "in", ["ALL", user.uid])), (s) => {
       state.notifications = s.docs.map((d) => ({ id: d.id, ...d.data() }));
       render();
-    }));
+    }, onDbError("notifications")));
   }
 
   track(onSnapshot(collection(db, "users", user.uid, "read_notifications"), (s) => {
     state.readNotifIds = new Set(s.docs.map((d) => d.id));
     render();
-  }));
+  }, () => {}));
 }
+
+function formatAuthError(e) {
+  const code = e?.code || "";
+  if (code === "auth/unauthorized-domain") {
+    return `Domaine non autorisé (${window.location.hostname}). Ajoutez-le dans Firebase Authentication → Settings → Authorized domains.`;
+  }
+  if (code === "auth/popup-blocked") {
+    return "La fenêtre Google a été bloquée. Redirection en cours…";
+  }
+  if (code === "auth/popup-closed-by-user") {
+    return "Connexion annulée avant la fin. Réessayez ou utilisez la redirection Google.";
+  }
+  if (code === "auth/operation-not-allowed") {
+    return "La connexion Google n'est pas activée dans Firebase Authentication → Sign-in method.";
+  }
+  if (code === "auth/network-request-failed") {
+    return "Erreur réseau pendant la connexion Google. Vérifiez votre accès Internet.";
+  }
+  return e?.message ? `Erreur de connexion (${code || "auth"}) : ${e.message}` : "Connexion annulée.";
+}
+
+// Complete redirect sign-in if the user returned from Google redirect flow
+getRedirectResult(auth)
+  .then((res) => {
+    if (res?.user) {
+      state.authError = "";
+      showToast("Connexion réussie.");
+    }
+  })
+  .catch((e) => {
+    state.authError = formatAuthError(e);
+    showToast(state.authError);
+    render();
+  });
 
 onAuthStateChanged(auth, async (user) => {
   state.user = user;
   document.getElementById("headerAuthBtn").textContent = user ? "Déconnexion" : "Connexion";
   if (user) {
+    state.authError = "";
     state.isAdmin = await checkIsAdmin(user);
-    document.getElementById("desktopAdminBtn").classList.toggle("hidden", !state.isAdmin);
     attachPrivateListeners(user, state.isAdmin);
   } else {
     state.isAdmin = false;
@@ -329,7 +393,6 @@ onAuthStateChanged(auth, async (user) => {
     state.allUsers = [];
     state.requests = [];
     state.auditLogs = [];
-    document.getElementById("desktopAdminBtn").classList.add("hidden");
     clearPrivateListeners();
     if (state.tab === "admin") state.tab = "home";
   }
@@ -337,16 +400,30 @@ onAuthStateChanged(auth, async (user) => {
   render();
 });
 
-async function handleSignIn() {
+async function handleSignIn(forceRedirect = false) {
+  state.authError = "";
   try {
+    if (forceRedirect) {
+      await signInWithRedirect(auth, googleProvider);
+      return;
+    }
     await signInWithPopup(auth, googleProvider);
     showToast("Connexion réussie.");
   } catch (e) {
-    if (e?.code === "auth/unauthorized-domain") {
-      showToast(`Domaine non autorisé (${window.location.hostname}). Ajoutez-le dans Firebase Authentication → Authorized domains.`);
+    const code = e?.code || "";
+    if (code === "auth/popup-blocked" || code === "auth/operation-not-supported-in-this-environment") {
+      showToast("Ouverture de la connexion par redirection…");
+      try {
+        await signInWithRedirect(auth, googleProvider);
+        return;
+      } catch (e2) {
+        state.authError = formatAuthError(e2);
+      }
     } else {
-      showToast(e?.message || "Connexion annulée.");
+      state.authError = formatAuthError(e);
     }
+    showToast(state.authError);
+    render();
   }
 }
 
@@ -355,8 +432,31 @@ document.getElementById("headerAuthBtn").addEventListener("click", async () => {
     await signOut(auth);
     showToast("Vous êtes déconnecté.");
   } else {
-    await handleSignIn();
+    await handleSignIn(false);
   }
+});
+
+// Keyboard shortcut to open/close hidden Admin console (Ctrl+Alt+A / Cmd+Option+A)
+// Firestore rules remain the real server-side access barrier.
+window.addEventListener("keydown", (e) => {
+  const isAdminShortcut =
+    (e.ctrlKey || e.metaKey) &&
+    e.altKey &&
+    !e.shiftKey &&
+    (e.code === "KeyA" || (e.key && e.key.toLowerCase() === "a"));
+  if (!isAdminShortcut) return;
+  e.preventDefault();
+  if (!state.user) {
+    showToast("Connectez-vous avec votre compte administrateur.");
+    handleSignIn(false);
+    return;
+  }
+  if (!state.isAdmin) {
+    showToast("Accès réservé aux administrateurs.");
+    return;
+  }
+  setTab(state.tab === "admin" ? "home" : "admin");
+  showToast(state.tab === "admin" ? "Console administrateur ouverte." : "Console administrateur fermée.");
 });
 
 document.getElementById("brandHomeBtn").addEventListener("click", () => setTab("home"));
@@ -465,7 +565,7 @@ function renderHome() {
     </section>
 
     <section class="stack">
-      <div class="live-header"><span class="live-dot"></span> Chiffres en temps réel (Cloud Firestore)</div>
+      <div class="live-header"><span class="live-dot"></span> ${state.syncStatus === "error" ? "Connexion base interrompue" : "Synchronisé en temps réel (même base que l'application Android)"}</div>
       <div class="grid grid-4">
         <div class="kpi"><div class="val">${esc(liveCounter("sections"))}</div><div class="lbl">Sections actives</div></div>
         <div class="kpi"><div class="val">${esc(liveCounter("projects"))}</div><div class="lbl">Projets suivis</div></div>
@@ -675,8 +775,12 @@ function renderProfile() {
       <div class="card stack" style="align-items:center;text-align:center;padding:36px 20px;">
         <div class="logo-ring large" id="authLogoPreview"></div>
         <h2>Espace Membre JCB</h2>
-        <p class="muted" style="max-width:440px;">Connectez-vous avec votre compte Google pour accéder à votre carte numérique, vos cotisations, vos initiatives et vos documents officiels — exactement comme sur l'application Android.</p>
-        <button class="btn btn-primary" id="profileLoginBtn">Continuer avec Google</button>
+        <p class="muted" style="max-width:440px;">Connectez-vous avec votre compte Google pour accéder à votre carte numérique, vos cotisations, vos initiatives et vos documents officiels — synchronisés avec l'application Android.</p>
+        ${state.authError ? `<div class="card" style="background:var(--error-container);color:var(--on-error-container);border:none;max-width:480px;text-align:left;font-size:0.86rem;">${esc(state.authError)}</div>` : ""}
+        <div style="display:flex;gap:10px;flex-wrap:wrap;justify-content:center;">
+          <button class="btn btn-primary" id="profileLoginBtn">Continuer avec Google</button>
+          <button class="btn btn-outline" id="profileRedirectLoginBtn" type="button">Connexion par redirection</button>
+        </div>
       </div>
     `;
   }
@@ -721,7 +825,7 @@ function renderProfile() {
       <div class="member-card-body">
         <div class="stack" style="gap:4px;">
           <h2 style="color:#fff;">${esc(fullName)}</h2>
-          <div style="color:var(--gold);font-weight:700;">${esc(state.isAdmin ? "Administrateur" : (p?.role || "MEMBER"))}</div>
+          <div style="color:var(--gold);font-weight:700;">${esc(state.isAdmin ? "Membre vérifié" : (p?.role || "MEMBER"))}</div>
           <div style="font-size:0.72rem;opacity:0.72;margin-top:6px;">IDENTIFIANT OFFICIEL</div>
           <div class="mono" style="font-weight:700;">${esc(memberNo)}</div>
         </div>
@@ -731,14 +835,6 @@ function renderProfile() {
         </div>
       </div>
     </div>
-    ${state.isAdmin ? `
-      <div class="card row-between" style="cursor:pointer;" data-go="admin">
-        <div>
-          <h3>Tableau de bord Administrateur</h3>
-          <p class="muted">Remplacer le logo en temps réel, valider les adhésions, gérer le bureau & l'audit.</p>
-        </div>
-        <button class="btn btn-primary" data-go="admin">Ouvrir</button>
-      </div>` : ""}
     <div class="card stack">
       <h3>Notifications officielles</h3>
       ${state.notifications.length === 0
@@ -935,8 +1031,10 @@ function render() {
   });
   ["heroJoinBtn", "hubLoginBtn", "projLoginBtn", "duesLoginBtn", "profileLoginBtn"].forEach((id) => {
     const b = document.getElementById(id);
-    if (b) b.addEventListener("click", handleSignIn);
+    if (b) b.addEventListener("click", () => handleSignIn(false));
   });
+  const profileRedirectBtn = document.getElementById("profileRedirectLoginBtn");
+  if (profileRedirectBtn) profileRedirectBtn.addEventListener("click", () => handleSignIn(true));
   main.querySelectorAll("[data-hub]").forEach((b) => {
     b.addEventListener("click", () => { state.hubSub = b.dataset.hub; render(); });
   });
