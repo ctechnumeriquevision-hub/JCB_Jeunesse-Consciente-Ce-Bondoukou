@@ -394,4 +394,53 @@ test("Public branding config: unauth get allowed, list/non-admin write denied, v
   await assertFails(adminDb.collection("public_config").doc("branding").delete());
 });
 
+test("Official JCB governance roles: admin assigns valid roles; invalid roles rejected", async () => {
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID, {
+    email: ADMIN_EMAIL,
+    email_verified: true,
+  }).firestore();
+  const ts = pastDate();
 
+  for (const role of [
+    "VICE_PRESIDENT",
+    "DEPUTY_SECRETARY_GENERAL",
+    "DEPUTY_TREASURER",
+    "CONTROL_COMMITTEE",
+    "STATUTORY_AUDITOR",
+    "ADVISOR",
+  ]) {
+    await assertSucceeds(
+      adminDb.collection("users").doc(`user_${role.toLowerCase()}`).set({
+        userId: `user_${role.toLowerCase()}`,
+        nom: "Ouattara",
+        prenoms: "Test",
+        telephone: "+2250700000099",
+        commune: "Bondoukou",
+        sectionId: "sec_bdk_centre",
+        role,
+        status: "ACTIVE",
+        consentAccepted: true,
+        notificationsEnabled: true,
+        createdAt: ts,
+        updatedAt: ts,
+      })
+    );
+  }
+
+  await assertFails(
+    adminDb.collection("users").doc("user_invalid_role").set({
+      userId: "user_invalid_role",
+      nom: "Ouattara",
+      prenoms: "Invalid",
+      telephone: "+2250700000099",
+      commune: "Bondoukou",
+      sectionId: "sec_bdk_centre",
+      role: "UNKNOWN_ROLE",
+      status: "ACTIVE",
+      consentAccepted: true,
+      notificationsEnabled: true,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+});

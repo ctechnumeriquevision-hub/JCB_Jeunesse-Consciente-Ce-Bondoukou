@@ -19,11 +19,15 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.clickable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AccountBalance
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material.icons.outlined.Gavel
 import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.LocationOn
@@ -57,6 +61,7 @@ import com.example.data.Activity
 import com.example.data.ActivityType
 import com.example.data.ExecutiveMember
 import com.example.data.JcbDocument
+import com.example.data.JcbOfficialTexts
 import com.example.data.JcbReferenceData
 import com.example.data.NewsCategory
 import com.example.data.NewsItem
@@ -96,12 +101,15 @@ fun CommunityHubScreen(
     var selectedTab by remember { mutableStateOf(HubTab.NEWS) }
     var showNewsDialog by remember { mutableStateOf(false) }
     var showActivityDialog by remember { mutableStateOf(false) }
+    var expandStatutes by remember { mutableStateOf(false) }
+    var expandBylaws by remember { mutableStateOf(false) }
+    var expandSanctions by remember { mutableStateOf(false) }
 
     val ext = JcbThemeTokens.extended
     val shownNews = if (isSignedIn) newsList else JcbReferenceData.PUBLIC_NEWS_PREVIEW
     val shownActivities = if (isSignedIn) activities else JcbReferenceData.PUBLIC_ACTIVITIES_PREVIEW
     val shownSections = if (isSignedIn) sections else JcbReferenceData.DEFAULT_SECTIONS
-    val shownBoard = if (isSignedIn) executiveBoard else JcbReferenceData.PUBLIC_EXECUTIVE_ROLES
+    val shownBoard = if (isSignedIn && executiveBoard.isNotEmpty()) executiveBoard else JcbReferenceData.PUBLIC_EXECUTIVE_ROLES
 
     Box(modifier = modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
@@ -275,33 +283,182 @@ fun CommunityHubScreen(
                     }
 
                     HubTab.DOCUMENTS -> {
-                        if (!isSignedIn) {
-                            item {
-                                JcbEmptyState(
-                                    "Bibliothèque réservée aux membres",
-                                    "Connectez-vous pour consulter les statuts, règlements intérieurs, comptes rendus et rapports autorisés."
-                                )
-                            }
-                            item {
-                                Button(
-                                    onClick = onSignInPrompt,
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = MaterialTheme.colorScheme.primary,
-                                        contentColor = MaterialTheme.colorScheme.onPrimary
-                                    ),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Text("Accéder à l'espace membre")
+                        item {
+                            Card(
+                                shape = RoundedCornerShape(16.dp),
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(16.dp))
+                            ) {
+                                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text(
+                                        text = "Textes officiels légalisés (2019)",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                                    )
+                                    Text(
+                                        text = "${JcbReferenceData.LEGAL_BASIS}\n${JcbReferenceData.LEGALIZATION_REF}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
+                                    )
+                                    Text(
+                                        text = "Siège : ${JcbReferenceData.HEADQUARTERS} • ${JcbReferenceData.POSTAL_ADDRESS}\nCEL : ${JcbReferenceData.PHONE_CONTACTS}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                                    )
                                 }
                             }
-                        } else if (documents.isEmpty()) {
-                            item {
-                                JcbEmptyState(
-                                    "Aucun document archivé",
-                                    "Les administrateurs peuvent initialiser ou publier les statuts et règlements depuis le tableau de bord."
-                                )
+                        }
+
+                        item {
+                            Card(
+                                shape = RoundedCornerShape(16.dp),
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(16.dp))
+                                    .clickable { expandStatutes = !expandStatutes }
+                            ) {
+                                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                                        Icon(Icons.Outlined.Description, contentDescription = null, tint = ext.accentIcon)
+                                        Spacer(Modifier.width(10.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text("Statuts officiels de la JCB", style = MaterialTheme.typography.titleMedium, color = ext.headingColor)
+                                            Text("Articles 1 à 29 • Titres I à V", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                        Icon(if (expandStatutes) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore, contentDescription = "Afficher ou masquer")
+                                    }
+                                    if (expandStatutes) {
+                                        JcbOfficialTexts.STATUTES_ARTICLES.forEach { art ->
+                                            Column(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clip(RoundedCornerShape(10.dp))
+                                                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
+                                                    .padding(10.dp),
+                                                verticalArrangement = Arrangement.spacedBy(3.dp)
+                                            ) {
+                                                Text("${art.number} : ${art.title}", style = MaterialTheme.typography.labelLarge, color = ext.headingColor)
+                                                Text(art.body, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface)
+                                            }
+                                        }
+                                    }
+                                }
                             }
-                        } else {
+                        }
+
+                        item {
+                            Card(
+                                shape = RoundedCornerShape(16.dp),
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(16.dp))
+                                    .clickable { expandBylaws = !expandBylaws }
+                            ) {
+                                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                                        Icon(Icons.Outlined.Description, contentDescription = null, tint = ext.accentIcon)
+                                        Spacer(Modifier.width(10.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text("Règlement Intérieur JCB", style = MaterialTheme.typography.titleMedium, color = ext.headingColor)
+                                            Text("Articles 1 à 33 • Solidarité, prêts, organes & élections", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                        Icon(if (expandBylaws) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore, contentDescription = "Afficher ou masquer")
+                                    }
+                                    if (expandBylaws) {
+                                        JcbOfficialTexts.BYLAWS_ARTICLES.forEach { art ->
+                                            Column(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clip(RoundedCornerShape(10.dp))
+                                                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
+                                                    .padding(10.dp),
+                                                verticalArrangement = Arrangement.spacedBy(3.dp)
+                                            ) {
+                                                Text("${art.number} : ${art.title}", style = MaterialTheme.typography.labelLarge, color = ext.headingColor)
+                                                Text(art.body, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface)
+                                            }
+                                        }
+                                        Text(
+                                            text = JcbOfficialTexts.ADOPTION_FOOTER,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        item {
+                            Card(
+                                shape = RoundedCornerShape(16.dp),
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(16.dp))
+                                    .clickable { expandSanctions = !expandSanctions }
+                            ) {
+                                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                                        Icon(Icons.Outlined.Gavel, contentDescription = null, tint = ext.accentIcon)
+                                        Spacer(Modifier.width(10.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text("Tableau des sanctions (Art. 26 RI)", style = MaterialTheme.typography.titleMedium, color = ext.headingColor)
+                                            Text("Avertissement, suspension, blâme, perte de poste & radiation", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                        Icon(if (expandSanctions) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore, contentDescription = "Afficher ou masquer")
+                                    }
+                                    if (expandSanctions) {
+                                        JcbOfficialTexts.SANCTIONS_TABLE.forEach { row ->
+                                            Column(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clip(RoundedCornerShape(10.dp))
+                                                    .background(MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f))
+                                                    .padding(10.dp),
+                                                verticalArrangement = Arrangement.spacedBy(3.dp)
+                                            ) {
+                                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                    Text(row.nature, style = MaterialTheme.typography.labelLarge, color = ext.headingColor, modifier = Modifier.weight(1f))
+                                                    JcbStatusBadge(row.authority, MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.onPrimaryContainer)
+                                                }
+                                                Text(row.motifs, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        if (!isSignedIn) {
+                            item {
+                                Card(
+                                    shape = RoundedCornerShape(16.dp),
+                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(16.dp))
+                                ) {
+                                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Text("Archives réservées aux membres", style = MaterialTheme.typography.titleSmall, color = ext.headingColor)
+                                        Text("Connectez-vous pour accéder aux comptes rendus, rapports financiers et documents archivés.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Button(
+                                            onClick = onSignInPrompt,
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = MaterialTheme.colorScheme.primary,
+                                                contentColor = MaterialTheme.colorScheme.onPrimary
+                                            ),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Text("Accéder à l'espace membre")
+                                        }
+                                    }
+                                }
+                            }
+                        } else if (documents.isNotEmpty()) {
                             items(documents, key = { it.id }) { doc ->
                                 val confidential = doc.accessLevel == "CONFIDENTIAL_BOARD"
                                 Card(
@@ -344,39 +501,59 @@ fun CommunityHubScreen(
                     }
 
                     HubTab.BOARD -> {
-                        if (shownBoard.isEmpty()) {
-                            item {
-                                JcbEmptyState(
-                                    "Bureau exécutif non renseigné",
-                                    "Les administrateurs peuvent publier la composition officielle du Bureau depuis le tableau de bord."
-                                )
+                        item {
+                            Card(
+                                shape = RoundedCornerShape(16.dp),
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(16.dp))
+                            ) {
+                                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text(
+                                        text = "Les 4 organes officiels (Art. 5 Statuts)",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                                    )
+                                    JcbReferenceData.OFFICIAL_ORGANS.forEach { organ ->
+                                        Text(
+                                            text = "• $organ",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                                        )
+                                    }
+                                    Text(
+                                        text = JcbReferenceData.MANDATE_PERIOD,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
+                                    )
+                                }
                             }
-                        } else {
-                            items(shownBoard, key = { it.id }) { m ->
-                                Card(
-                                    shape = RoundedCornerShape(16.dp),
-                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(16.dp))
-                                ) {
-                                    Row(modifier = Modifier.padding(16.dp), verticalAlignment = Alignment.Top) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(46.dp)
-                                                .clip(RoundedCornerShape(12.dp))
-                                                .background(JcbForestDark),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Icon(Icons.Outlined.AccountBalance, contentDescription = null, tint = JcbGold)
-                                        }
-                                        Spacer(Modifier.width(12.dp))
-                                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                            Text(m.position, style = MaterialTheme.typography.titleMedium, color = ext.headingColor)
-                                            Text("${m.fullName} • ${m.mandatePeriod}", style = MaterialTheme.typography.bodySmall, color = ext.accentIcon)
-                                            Text(m.commission, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                            Text(m.bio, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface)
-                                        }
+                        }
+                        items(shownBoard, key = { it.id }) { m ->
+                            Card(
+                                shape = RoundedCornerShape(16.dp),
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(16.dp))
+                            ) {
+                                Row(modifier = Modifier.padding(16.dp), verticalAlignment = Alignment.Top) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(46.dp)
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(JcbForestDark),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(Icons.Outlined.AccountBalance, contentDescription = null, tint = JcbGold)
+                                    }
+                                    Spacer(Modifier.width(12.dp))
+                                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Text(m.position, style = MaterialTheme.typography.titleMedium, color = ext.headingColor)
+                                        Text("${m.fullName} • ${m.mandatePeriod}", style = MaterialTheme.typography.bodySmall, color = ext.accentIcon)
+                                        Text(m.commission, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Text(m.bio, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface)
                                     }
                                 }
                             }

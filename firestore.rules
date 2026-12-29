@@ -38,7 +38,7 @@ service cloud.firestore {
         isOptString(data, 'email', 160) &&
         data.commune is string && data.commune.size() >= 2 && data.commune.size() <= 80 &&
         data.sectionId is string && data.sectionId.size() >= 1 && data.sectionId.size() <= 64 &&
-        data.role in ['MEMBER', 'SECTION_LEADER', 'TREASURER', 'SECRETARY_GENERAL', 'PRESIDENT', 'SUPER_ADMIN'] &&
+        data.role in ['MEMBER', 'SECTION_LEADER', 'ADVISOR', 'CONTROL_COMMITTEE', 'STATUTORY_AUDITOR', 'DEPUTY_TREASURER', 'TREASURER', 'DEPUTY_SECRETARY_GENERAL', 'SECRETARY_GENERAL', 'VICE_PRESIDENT', 'PRESIDENT', 'SUPER_ADMIN'] &&
         data.status in ['PENDING', 'ACTIVE', 'REJECTED', 'SUSPENDED', 'DISABLED'] &&
         isOptString(data, 'memberNumber', 40) &&
         isOptString(data, 'fonction', 100) &&

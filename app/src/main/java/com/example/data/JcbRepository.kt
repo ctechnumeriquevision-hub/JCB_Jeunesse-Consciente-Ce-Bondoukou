@@ -1027,11 +1027,11 @@ class JcbRepository(
             batch.set(
                 db.collection("documents").document("doc_statuts"),
                 mapOf(
-                    "title" to "Statuts officiels de la JCB",
+                    "title" to "Statuts officiels de la JCB (Art. 1 à 29)",
                     "category" to "STATUTS",
-                    "version" to "v2.0",
-                    "dateLabel" to "2026",
-                    "summary" to "Objet social, organisation du bureau exécutif, principes de gouvernance et adhésion.",
+                    "version" to "2019",
+                    "dateLabel" to "10/11/2019 • Mairie N° 2019/3818",
+                    "summary" to "Loi n° 60-315 du 21/09/1960 : buts, siège (Zanzan résidentiel), 4 organes (AG, BE, TG, CC), droits, devoirs et mandat de 3 ans.",
                     "accessLevel" to "PUBLIC_MEMBER",
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
@@ -1040,11 +1040,11 @@ class JcbRepository(
             batch.set(
                 db.collection("documents").document("doc_reglement"),
                 mapOf(
-                    "title" to "Règlement intérieur JCB",
+                    "title" to "Règlement intérieur JCB (Art. 1 à 33)",
                     "category" to "REGLEMENT",
-                    "version" to "v1.4",
-                    "dateLabel" to "2026",
-                    "summary" to "Fonctionnement des sections, discipline, cotisations mensuelles de 200 FCFA et réunions.",
+                    "version" to "2019",
+                    "dateLabel" to "10/11/2019 • Mairie N° 2019/3818",
+                    "summary" to "Adhésion (1 000 F / 2 000 F), cotisation (200 F), solidarité, prêts (12 mois / 500 000 F), attributions des organes et sanctions (Art. 26).",
                     "accessLevel" to "PUBLIC_MEMBER",
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()

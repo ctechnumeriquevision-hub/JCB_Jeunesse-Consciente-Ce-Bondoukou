@@ -382,7 +382,7 @@ fun AdminDashboardScreen(
                     OutlinedTextField(memberNum, { memberNum = it }, label = { Text("Numéro de membre JCB") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     Text("Rôle initial :", style = MaterialTheme.typography.labelMedium)
                     Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf(JcbRole.MEMBER, JcbRole.SECTION_LEADER, JcbRole.TREASURER, JcbRole.SECRETARY_GENERAL).forEach { r ->
+                        JcbRole.entries.filter { it != JcbRole.SUPER_ADMIN }.forEach { r ->
                             FilterChip(selected = role == r, onClick = { role = r }, label = { Text(r.label) })
                         }
                     }
@@ -444,7 +444,7 @@ fun AdminDashboardScreen(
         var name by remember { mutableStateOf("") }
         var pos by remember { mutableStateOf("Responsable") }
         var commission by remember { mutableStateOf("") }
-        var mandate by remember { mutableStateOf("2026 – 2028") }
+        var mandate by remember { mutableStateOf("3 ans (renouvelable 1 fois)") }
         var bio by remember { mutableStateOf("") }
         AlertDialog(
             onDismissRequest = { showAddBoardDialog = false },

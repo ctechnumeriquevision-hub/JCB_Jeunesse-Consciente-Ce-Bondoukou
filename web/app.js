@@ -26,6 +26,16 @@ import {
   serverTimestamp,
   writeBatch,
 } from "https://www.gstatic.com/firebasejs/11.1.0/firebase-firestore.js";
+import {
+  OFFICIAL_INFO,
+  OFFICIAL_VISION_POINTS,
+  OFFICIAL_ORGANS,
+  OFFICIAL_BOARD_ROLES,
+  KEY_FIGURES,
+  STATUTES_ARTICLES,
+  BYLAWS_ARTICLES,
+  SANCTIONS_TABLE,
+} from "./statuts.js?v=20261229e";
 
 // Exact same Firebase project & named Firestore database as the Android application
 const FIREBASE_CONFIG = {
@@ -68,8 +78,14 @@ const ASSETS = document.body.dataset.assets || "./assets";
 const JCB_ROLES = [
   ["MEMBER", "Membre"],
   ["SECTION_LEADER", "Responsable de section"],
-  ["TREASURER", "Trésorier"],
-  ["SECRETARY_GENERAL", "Secrétaire général"],
+  ["ADVISOR", "Conseiller"],
+  ["CONTROL_COMMITTEE", "Comité de Contrôle"],
+  ["STATUTORY_AUDITOR", "Commissaire aux Comptes"],
+  ["DEPUTY_TREASURER", "Trésorier Général Adjoint"],
+  ["TREASURER", "Trésorier Général"],
+  ["DEPUTY_SECRETARY_GENERAL", "Secrétaire Général Adjoint"],
+  ["SECRETARY_GENERAL", "Secrétaire Général"],
+  ["VICE_PRESIDENT", "Vice-Président (Adjoint)"],
   ["PRESIDENT", "Président"],
   ["SUPER_ADMIN", "Super Admin"],
 ];
@@ -608,18 +624,31 @@ function renderHome() {
     <section class="grid grid-2">
       <div class="card stack">
         <img class="card-banner" src="${esc(ASSETS)}/img_jcb_community.jpg" alt="Organisation et vie communautaire JCB" />
-        <span class="eyebrow">Organisation</span>
+        <span class="eyebrow">Objectifs officiels (Art. 3 Statuts & Art. 2 RI)</span>
         <h3>Vision & Mission</h3>
-        <p class="muted">Rassembler, former et responsabiliser la jeunesse de Bondoukou autour de projets durables, transparents et solidaires, dans le respect des statuts de la JCB.</p>
+        <ul class="official-list">
+          ${OFFICIAL_VISION_POINTS.map((p) => `<li>${esc(p)}</li>`).join("")}
+        </ul>
         <button class="btn btn-outline" data-go="hub" style="align-self:flex-start;">Découvrir la Vie JCB</button>
       </div>
       <div class="card stack">
         <img class="card-banner" src="${esc(ASSETS)}/img_jcb_project_eco.jpg" alt="Initiatives et développement durable JCB" />
-        <span class="eyebrow">Cotisation statutaire</span>
-        <h3>200 FCFA / mois</h3>
-        <p class="muted">Chaque versement est enregistré au statut « En attente » puis vérifié manuellement par la Trésorerie Générale avant génération du reçu officiel.</p>
+        <span class="eyebrow">Cotisation & solidarité statutaires</span>
+        <h3>200 FCFA / réunion</h3>
+        <p class="muted">Adhésion : 1 000 F (membre actif) ou 2 000 F (membre du BE). Chaque versement est enregistré « En attente » puis confirmé par la Trésorerie Générale avant génération du reçu.</p>
+        <div class="kpi-mini-grid">
+          ${KEY_FIGURES.slice(0, 6).map(([k, v]) => `<div class="kpi-mini"><span>${esc(k)}</span><strong>${esc(v)}</strong></div>`).join("")}
+        </div>
         <button class="btn btn-primary" data-go="dues" style="align-self:flex-start;">Suivre mes cotisations</button>
       </div>
+    </section>
+
+    <section class="card stack">
+      <span class="eyebrow">Références officielles</span>
+      <h3>Siège social & Contacts</h3>
+      <p><strong>${esc(OFFICIAL_INFO.headquarters)}</strong> — ${esc(OFFICIAL_INFO.postalAddress)}</p>
+      <p class="muted">CEL : <strong>${esc(OFFICIAL_INFO.phones)}</strong> • Créée le ${esc(OFFICIAL_INFO.foundedDate)}</p>
+      <p class="muted">${esc(OFFICIAL_INFO.legalBasis)} • ${esc(OFFICIAL_INFO.legalizationRef)}</p>
     </section>
   `;
 }
@@ -633,8 +662,49 @@ function renderHub() {
     ["board", "Bureau"],
   ];
   let body = "";
-  if (!state.user && state.hubSub === "documents") {
-    body = `<div class="card stack"><h3>Bibliothèque réservée aux membres</h3><p class="muted">Inscrivez-vous ou connectez-vous pour consulter les statuts, règlements et comptes rendus autorisés.</p><button class="btn btn-primary" id="hubLoginBtn" style="align-self:flex-start;">S'inscrire / Se connecter</button></div>`;
+  if (state.hubSub === "documents") {
+    const statutesHtml = `
+      <div class="card stack">
+        <span class="eyebrow">Textes officiels légalisés (2019)</span>
+        <h3>Statuts & Règlement Intérieur</h3>
+        <p class="muted">${esc(OFFICIAL_INFO.legalBasis)} • ${esc(OFFICIAL_INFO.legalizationRef)}</p>
+        <p class="muted">Siège : ${esc(OFFICIAL_INFO.headquarters)} • ${esc(OFFICIAL_INFO.postalAddress)} • CEL : ${esc(OFFICIAL_INFO.phones)}</p>
+      </div>
+      <details class="card official-accordion">
+        <summary><strong>Statuts officiels de la JCB</strong> <span class="muted">(Articles 1 à 29 • Titres I à V)</span></summary>
+        <div class="official-articles">
+          ${STATUTES_ARTICLES.map(([num, title, body]) => `<div class="article-box"><strong>${esc(num)} : ${esc(title)}</strong><p>${esc(body)}</p></div>`).join("")}
+        </div>
+      </details>
+      <details class="card official-accordion">
+        <summary><strong>Règlement Intérieur JCB</strong> <span class="muted">(Articles 1 à 33 • Solidarité, prêts, organes & élections)</span></summary>
+        <div class="official-articles">
+          ${BYLAWS_ARTICLES.map(([num, title, body]) => `<div class="article-box"><strong>${esc(num)} : ${esc(title)}</strong><p>${esc(body)}</p></div>`).join("")}
+          <p class="muted" style="margin-top:8px;">${esc(OFFICIAL_INFO.adoptionFooter)}</p>
+        </div>
+      </details>
+      <details class="card official-accordion">
+        <summary><strong>Tableau des sanctions (Art. 26 RI)</strong> <span class="muted">(Avertissement, suspension, blâme, perte de poste & radiation)</span></summary>
+        <div class="official-table-wrap">
+          <table class="official-table">
+            <thead><tr><th>Nature</th><th>Motifs</th><th>Organe habilité</th></tr></thead>
+            <tbody>
+              ${SANCTIONS_TABLE.map(([nat, mot, auth]) => `<tr><td><strong>${esc(nat)}</strong></td><td>${esc(mot)}</td><td><span class="badge">${esc(auth)}</span></td></tr>`).join("")}
+            </tbody>
+          </table>
+        </div>
+      </details>
+    `;
+    const memberDocsHtml = !state.user
+      ? `<div class="card stack"><h3>Archives réservées aux membres</h3><p class="muted">Inscrivez-vous ou connectez-vous pour consulter les comptes rendus, rapports financiers et documents archivés.</p><button class="btn btn-primary" id="hubLoginBtn" style="align-self:flex-start;">S'inscrire / Se connecter</button></div>`
+      : state.documents.map((d) => `
+          <div class="card stack">
+            <div class="row-between"><span class="badge">${esc(d.category)}</span>${d.accessLevel === "CONFIDENTIAL_BOARD" ? `<span class="badge gold">Confidentiel</span>` : ""}</div>
+            <h3>${esc(d.title)}</h3>
+            <p class="muted">${esc(d.summary)}</p>
+            <div class="muted">Version ${esc(d.version)} • ${esc(d.dateLabel)}</div>
+          </div>`).join("");
+    body = statutesHtml + memberDocsHtml;
   } else if (state.hubSub === "news") {
     body = state.news.length === 0
       ? `<div class="card muted">Aucune actualité enregistrée dans Firestore pour le moment.</div>`
@@ -665,26 +735,25 @@ function renderHub() {
           <p class="muted">${esc(s.description)}</p>
           <div class="muted">Commune : ${esc(s.commune)} • ${esc(s.meetingSchedule)} • Resp. : ${esc(s.leaderName)}</div>
         </div>`).join("");
-  } else if (state.hubSub === "documents") {
-    body = state.documents.length === 0
-      ? `<div class="card muted">Aucun document archivé pour le moment.</div>`
-      : state.documents.map((d) => `
-        <div class="card stack">
-          <div class="row-between"><span class="badge">${esc(d.category)}</span>${d.accessLevel === "CONFIDENTIAL_BOARD" ? `<span class="badge gold">Confidentiel</span>` : ""}</div>
-          <h3>${esc(d.title)}</h3>
-          <p class="muted">${esc(d.summary)}</p>
-          <div class="muted">Version ${esc(d.version)} • ${esc(d.dateLabel)}</div>
-        </div>`).join("");
   } else {
-    body = state.board.length === 0
-      ? `<div class="card muted">Composition du Bureau Exécutif non renseignée.</div>`
-      : state.board.map((m) => `
+    const displayedBoard = state.board.length > 0 ? state.board : OFFICIAL_BOARD_ROLES;
+    body = `
+      <div class="card stack">
+        <span class="eyebrow">Art. 5 des Statuts</span>
+        <h3>Les 4 organes officiels</h3>
+        <ul class="official-list">
+          ${OFFICIAL_ORGANS.map((o) => `<li>${esc(o)}</li>`).join("")}
+        </ul>
+        <p class="muted">${esc(OFFICIAL_INFO.mandatePeriod)}</p>
+      </div>
+      ${displayedBoard.map((m) => `
         <div class="card stack">
           <h3>${esc(m.position)}</h3>
           <div><strong>${esc(m.fullName)}</strong> — ${esc(m.mandatePeriod)}</div>
           <div class="muted">${esc(m.commission)}</div>
           <p>${esc(m.bio)}</p>
-        </div>`).join("");
+        </div>`).join("")}
+    `;
   }
 
   return `
@@ -1057,7 +1126,7 @@ function renderAdmin() {
             <div class="field"><label>Nom complet *</label><input name="fullName" required minlength="2" /></div>
             <div class="field"><label>Fonction / Poste *</label><input name="position" placeholder="Ex: Vice-président" required minlength="2" /></div>
             <div class="field"><label>Commission</label><input name="commission" placeholder="Ex: Finances & Cotisations" /></div>
-            <div class="field"><label>Mandat</label><input name="mandatePeriod" value="2025-2027" /></div>
+            <div class="field"><label>Mandat</label><input name="mandatePeriod" value="3 ans (renouvelable 1 fois)" /></div>
           </div>
           <div class="field"><label>Biographie courte</label><textarea name="bio" rows="2"></textarea></div>
           <button class="btn btn-primary" type="submit" style="align-self:flex-start;">Ajouter au Bureau</button>
@@ -1553,7 +1622,7 @@ function render() {
           fullName: String(fd.get("fullName")).trim(),
           position: String(fd.get("position")).trim(),
           commission: String(fd.get("commission") || "").trim(),
-          mandatePeriod: String(fd.get("mandatePeriod") || "2025-2027").trim(),
+          mandatePeriod: String(fd.get("mandatePeriod") || "3 ans (renouvelable 1 fois)").trim(),
           bio: String(fd.get("bio") || "").trim(),
           orderIndex: state.board.length + 1,
           createdAt: serverTimestamp(),

@@ -9,8 +9,14 @@ import com.google.firebase.firestore.ServerTimestamp
 enum class JcbRole(val label: String) {
     MEMBER("Membre"),
     SECTION_LEADER("Responsable de section"),
-    TREASURER("Trésorier général"),
-    SECRETARY_GENERAL("Secrétaire général"),
+    ADVISOR("Conseiller"),
+    CONTROL_COMMITTEE("Comité de Contrôle"),
+    STATUTORY_AUDITOR("Commissaire aux Comptes"),
+    DEPUTY_TREASURER("Trésorier Général Adjoint"),
+    TREASURER("Trésorier Général"),
+    DEPUTY_SECRETARY_GENERAL("Secrétaire Général Adjoint"),
+    SECRETARY_GENERAL("Secrétaire Général"),
+    VICE_PRESIDENT("Vice-Président (Adjoint)"),
     PRESIDENT("Président"),
     SUPER_ADMIN("Super administrateur");
 

@@ -22,7 +22,7 @@
         "email": { "type": "string" },
         "commune": { "type": "string" },
         "sectionId": { "type": "string" },
-        "role": { "type": "string", "enum": ["MEMBER", "SECTION_LEADER", "TREASURER", "SECRETARY_GENERAL", "PRESIDENT", "SUPER_ADMIN"] },
+        "role": { "type": "string", "enum": ["MEMBER", "SECTION_LEADER", "ADVISOR", "CONTROL_COMMITTEE", "STATUTORY_AUDITOR", "DEPUTY_TREASURER", "TREASURER", "DEPUTY_SECRETARY_GENERAL", "SECRETARY_GENERAL", "VICE_PRESIDENT", "PRESIDENT", "SUPER_ADMIN"] },
         "status": { "type": "string", "enum": ["PENDING", "ACTIVE", "REJECTED", "SUSPENDED", "DISABLED"] },
         "memberNumber": { "type": "string" },
         "fonction": { "type": "string" },

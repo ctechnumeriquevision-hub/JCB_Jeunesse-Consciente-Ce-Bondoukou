@@ -37,8 +37,10 @@ import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.Payments
+import androidx.compose.material.icons.outlined.Phone
 import androidx.compose.material.icons.outlined.RocketLaunch
 import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -555,9 +557,9 @@ fun PublicHomeScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 JcbSectionHeader(
-                    eyebrow = "Organisation",
-                    title = "Bureau Exécutif",
-                    subtitle = "Structure de direction et responsabilités institutionnelles."
+                    eyebrow = "Organisation officielle • 4 organes",
+                    title = "Organes & Bureau Exécutif",
+                    subtitle = "AG, Bureau Exécutif, Trésorerie Générale et Commissariat aux Comptes (2 commissaires) — ${JcbReferenceData.MANDATE_PERIOD}."
                 )
                 displayedBoard.forEach { member ->
                     Card(
@@ -724,6 +726,63 @@ fun PublicHomeScreen(
                                     Text(act.location, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                             }
+                        }
+                    }
+                }
+            }
+        }
+
+        // --- SIÈGE SOCIAL, CONTACTS & REPÈRES STATUTAIRES ---
+        item {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                JcbSectionHeader(
+                    eyebrow = "Références officielles",
+                    title = "Siège social & Contacts",
+                    subtitle = "Association créée le ${JcbReferenceData.FOUNDED_DATE} • ${JcbReferenceData.LEGALIZATION_REF}"
+                )
+                Card(
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(18.dp))
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.Top) {
+                            Icon(Icons.Outlined.LocationOn, contentDescription = null, tint = ext.accentIcon, modifier = Modifier.size(18.dp).padding(top = 2.dp))
+                            Spacer(Modifier.width(10.dp))
+                            Text(
+                                text = "Siège : ${JcbReferenceData.HEADQUARTERS}\nBoîte postale : ${JcbReferenceData.POSTAL_ADDRESS}",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Outlined.Phone, contentDescription = null, tint = ext.accentIcon, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(10.dp))
+                            Text(
+                                text = "CEL : ${JcbReferenceData.PHONE_CONTACTS}",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                        Row(verticalAlignment = Alignment.Top) {
+                            Icon(Icons.Outlined.VerifiedUser, contentDescription = null, tint = ext.accentIcon, modifier = Modifier.size(18.dp).padding(top = 2.dp))
+                            Spacer(Modifier.width(10.dp))
+                            Text(
+                                text = "Adhésion : 1 000 F (actif) / 2 000 F (BE) • Cotisation : 200 F / réunion • Prêts dès le 12e mois (≥ 500 000 F).",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
                     }
                 }

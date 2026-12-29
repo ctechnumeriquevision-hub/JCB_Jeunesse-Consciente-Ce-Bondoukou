@@ -578,3 +578,97 @@ h1, h2, h3, .serif {
 .stack { display: flex; flex-direction: column; gap: 12px; }
 .divider { height: 1px; background: var(--outline); margin: 6px 0; }
 .hidden { display: none !important; }
+
+/* Official Statutes & Governance UI */
+.official-list {
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 0.9rem;
+}
+
+.kpi-mini-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 8px;
+}
+
+.kpi-mini {
+  background: var(--surface-variant);
+  border: 1px solid var(--outline);
+  border-radius: 10px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 0.78rem;
+}
+
+.kpi-mini span { color: var(--ink-muted); }
+.kpi-mini strong { color: var(--primary); font-size: 0.84rem; }
+
+.official-accordion summary {
+  cursor: pointer;
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-height: 44px;
+}
+
+.official-accordion summary::after {
+  content: "▾";
+  font-size: 1rem;
+  color: var(--primary);
+}
+
+.official-accordion[open] summary::after {
+  content: "▴";
+}
+
+.official-articles {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--outline);
+}
+
+.article-box {
+  background: var(--surface-variant);
+  border-radius: 10px;
+  padding: 10px 12px;
+  font-size: 0.86rem;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.official-table-wrap {
+  overflow-x: auto;
+  margin-top: 12px;
+}
+
+.official-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.84rem;
+}
+
+.official-table th,
+.official-table td {
+  text-align: left;
+  padding: 10px 8px;
+  border-bottom: 1px solid var(--outline);
+  vertical-align: top;
+}
+
+.official-table th {
+  color: var(--ink-muted);
+  font-weight: 700;
+}
+
