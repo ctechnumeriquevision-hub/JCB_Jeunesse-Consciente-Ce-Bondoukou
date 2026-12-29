@@ -24,6 +24,7 @@ import androidx.compose.material.icons.automirrored.outlined.Logout
 import androidx.compose.material.icons.outlined.AdminPanelSettings
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.ContactMail
+import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Gavel
 import androidx.compose.material.icons.outlined.Notifications
@@ -54,9 +55,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.BuildConfig
+import com.example.data.AppUpdateChecker
 import com.example.data.AppUpdateInfo
 import com.example.data.JcbReferenceData
 import com.example.data.MemberProfile
@@ -94,6 +97,7 @@ fun ProfileAndCardScreen(
     modifier: Modifier = Modifier
 ) {
     val ext = JcbThemeTokens.extended
+    val context = LocalContext.current
     var showEditDialog by remember { mutableStateOf(false) }
     var showProjectDialog by remember { mutableStateOf(false) }
     var infoDialogTitle by remember { mutableStateOf<String?>(null) }
@@ -489,6 +493,19 @@ fun ProfileAndCardScreen(
                             .testTag("profile_check_update_btn")
                     ) {
                         Text(if (isCheckingUpdate) "Vérification en cours…" else "Vérifier les mises à jour")
+                    }
+                    if (availableUpdate == null) {
+                        OutlinedButton(
+                            onClick = { AppUpdateChecker.openApkDownload(context, AppUpdateChecker.DEFAULT_APK_URL) },
+                            shape = RoundedCornerShape(999.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("profile_direct_apk_btn")
+                        ) {
+                            Icon(Icons.Outlined.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Télécharger l'APK officiel")
+                        }
                     }
                 }
             }

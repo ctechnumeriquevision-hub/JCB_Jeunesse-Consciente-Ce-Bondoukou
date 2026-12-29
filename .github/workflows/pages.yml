@@ -27,7 +27,7 @@ jobs:
       - name: Stage static web portal
         run: |
           mkdir -p _site
-          cp index.html .nojekyll _site/
+          cp index.html .nojekyll version.json manifest.webmanifest favicon.ico sw.js _site/
           cp -r web _site/web
           rm -f _site/web/README.md
 

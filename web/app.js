@@ -267,10 +267,41 @@ onSnapshot(doc(db, "public_stats", "summary"), (snap) => {
 
 const DEFAULT_APK_URL = "https://github.com/ctechnumeriquevision-hub/JCB_Jeunesse-Consciente-Ce-Bondoukou/releases/latest/download/JCB-Bondoukou.apk";
 
+function getApkDownloadInfo() {
+  const activeUpd = state.appUpdate || state.githubVersion;
+  const url = activeUpd?.apkUrl && String(activeUpd.apkUrl).startsWith("https://")
+    ? activeUpd.apkUrl
+    : DEFAULT_APK_URL;
+  const versionName = activeUpd?.versionName ? String(activeUpd.versionName).trim() : "";
+  const vLabel = versionName ? `v${versionName}` : "";
+  return { url, versionName, vLabel };
+}
+
+function renderApkDownloadCardHtml() {
+  const { url, vLabel } = getApkDownloadInfo();
+  return `
+    <section class="card apk-card stack">
+      <div class="row-between">
+        <div>
+          <span class="eyebrow">Application mobile officielle</span>
+          <h3>Télécharger l'application Android (APK)</h3>
+        </div>
+        ${vLabel ? `<span class="badge gold">${esc(vLabel)}</span>` : `<span class="badge gold">Android</span>`}
+      </div>
+      <p class="muted">Installez l'application native JCB Bondoukou directement sur votre téléphone Android pour recevoir les actualités, gérer vos cotisations et afficher votre carte QR.</p>
+      <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;">
+        <a class="btn btn-primary" href="${esc(url)}" target="_blank" rel="noopener" style="text-decoration:none;">
+          📲 Télécharger l'APK Android${vLabel ? ` (${esc(vLabel)})` : ""}
+        </a>
+      </div>
+    </section>
+  `;
+}
+
 onSnapshot(doc(db, "public_config", "app_update"), (snap) => {
   state.appUpdate = snap.exists() ? snap.data() : null;
   syncFooter();
-  if (state.tab === "admin") render();
+  if (["home", "profile", "admin"].includes(state.tab)) render();
 }, (err) => {
   console.warn("App update listener error:", err);
 });
@@ -282,7 +313,7 @@ onSnapshot(doc(db, "public_config", "app_update"), (snap) => {
     if (resp.ok) {
       state.githubVersion = await resp.json();
       syncFooter();
-      if (state.tab === "admin") render();
+      if (["home", "profile", "admin"].includes(state.tab)) render();
     }
   } catch {}
 })();
@@ -441,13 +472,9 @@ function syncFooter() {
   }
   const apkLink = document.getElementById("footerApkLink");
   if (apkLink) {
-    const activeUpd = state.appUpdate || state.githubVersion;
-    const url = activeUpd?.apkUrl && String(activeUpd.apkUrl).startsWith("https://")
-      ? activeUpd.apkUrl
-      : DEFAULT_APK_URL;
+    const { url, vLabel } = getApkDownloadInfo();
     apkLink.href = url;
-    const vLabel = activeUpd?.versionName ? ` (v${activeUpd.versionName})` : "";
-    apkLink.textContent = `Télécharger l'APK Android${vLabel}`;
+    apkLink.textContent = `Télécharger l'APK Android${vLabel ? ` (${vLabel})` : ""}`;
   }
 }
 
@@ -1145,6 +1172,7 @@ function liveCounter(kind) {
 function renderHome() {
   const actor = state.profile ? `${state.profile.prenoms} ${state.profile.nom}`.trim() : state.user?.displayName;
   const canExploreAll = hasAssignedRole();
+  const apk = getApkDownloadInfo();
   return `
     <section class="hero">
       <img class="hero-bg-img" src="${esc(ASSETS)}/img_jcb_hero.jpg" alt="Jeunesse Consciente de Bondoukou" />
@@ -1165,9 +1193,12 @@ function renderHome() {
             ? `<button class="btn btn-ghost-light" data-go="hub">Actualités & Bureau</button>
                <button class="btn btn-ghost-light" data-go="projects">Initiatives</button>`
             : `<button class="btn btn-ghost-light" data-go="dues">Mes cotisations</button>`}
+          <a class="btn btn-outline-light" href="${esc(apk.url)}" target="_blank" rel="noopener">📲 Télécharger l'APK${apk.vLabel ? ` (${esc(apk.vLabel)})` : ""}</a>
         </div>
       </div>
     </section>
+
+    ${renderApkDownloadCardHtml()}
 
     <section class="stack">
       <div class="live-header"><span class="live-dot"></span> ${state.syncStatus === "error" ? "Connexion base interrompue" : "Synchronisé en temps réel (même base que l'application Android)"}</div>
@@ -1586,6 +1617,7 @@ function renderProfile() {
           </form>
         `}
       </div>
+      ${renderApkDownloadCardHtml()}
     `;
   }
 
@@ -1694,6 +1726,7 @@ function renderProfile() {
             <div class="muted">${esc(n.message)}</div>
           </div>`).join("")}
     </div>
+    ${renderApkDownloadCardHtml()}
   `;
 }
 
