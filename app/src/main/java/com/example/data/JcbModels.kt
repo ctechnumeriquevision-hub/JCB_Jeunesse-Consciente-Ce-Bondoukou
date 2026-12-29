@@ -325,6 +325,7 @@ data class ProjectInitiative(
     @DocumentId val id: String = "",
     val authorId: String = "",
     val authorName: String = "",
+    val authorPhone: String? = null,
     val sectionId: String = "",
     val title: String = "",
     val description: String = "",
@@ -337,11 +338,17 @@ data class ProjectInitiative(
     val responsibleName: String? = null,
     val progressPercent: Long = 0L,
     val finalReport: String? = null,
+    val meetingDate: String? = null,
+    val meetingTime: String? = null,
+    val meetingLocation: String? = null,
+    val meetingNote: String? = null,
+    val meetingScheduledBy: String? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
     val categoryEnum: ProjectCategory get() = ProjectCategory.fromRaw(category)
     val statusEnum: ProjectStatus get() = ProjectStatus.fromRaw(status)
+    val hasMeeting: Boolean get() = !meetingDate.isNullOrBlank()
 }
 
 @Keep

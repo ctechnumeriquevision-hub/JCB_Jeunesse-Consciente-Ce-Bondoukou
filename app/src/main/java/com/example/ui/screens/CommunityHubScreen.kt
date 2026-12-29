@@ -833,6 +833,11 @@ private fun PublishNewsDialog(
                         }
                     }
                 }
+                Text(
+                    "Consigne image : privilégiez un format paysage 16:9 (ex. 1280×720 px, JPG/PNG/WebP). Les images portrait sont adaptées automatiquement dans le carrousel.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
                 imageError?.let {
                     Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                 }

@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -26,8 +28,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.LocationOn
+import androidx.compose.material.icons.outlined.Phone
 import androidx.compose.material.icons.outlined.RocketLaunch
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -62,6 +66,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -82,13 +87,14 @@ import kotlinx.coroutines.flow.Flow
 @Composable
 fun ProjectsScreen(
     isSignedIn: Boolean,
-    isAdmin: Boolean,
+    isExecutiveBoard: Boolean,
     memberName: String,
+    defaultPhone: String,
     memberSectionId: String,
     projects: List<ProjectInitiative>,
     observeComments: (String) -> Flow<List<ProjectComment>>,
-    onCreateProject: (title: String, desc: String, cat: ProjectCategory, locality: String, objectives: String, results: String, needs: String, submitNow: Boolean) -> Unit,
-    onUpdateLifecycle: (ProjectInitiative, ProjectStatus, Long, String?, String?) -> Unit,
+    onCreateProject: (title: String, authorPhone: String?, desc: String, cat: ProjectCategory, locality: String, objectives: String, results: String, needs: String, submitNow: Boolean) -> Unit,
+    onUpdateLifecycle: (ProjectInitiative, ProjectStatus, Long, String?, String?, String?, String?, String?, String?) -> Unit,
     onAddComment: (String, String) -> Unit,
     onSignInPrompt: () -> Unit,
     modifier: Modifier = Modifier
@@ -252,9 +258,10 @@ fun ProjectsScreen(
 
     if (showCreateDialog) {
         CreateProjectDialog(
+            defaultPhone = defaultPhone,
             onDismiss = { showCreateDialog = false },
-            onSubmit = { title, desc, cat, loc, obj, res, needs, submitNow ->
-                onCreateProject(title, desc, cat, loc, obj, res, needs, submitNow)
+            onSubmit = { title, phone, desc, cat, loc, obj, res, needs, submitNow ->
+                onCreateProject(title, phone, desc, cat, loc, obj, res, needs, submitNow)
                 showCreateDialog = false
             }
         )
@@ -265,10 +272,10 @@ fun ProjectsScreen(
         ModalBottomSheet(onDismissRequest = { selectedProject = null }) {
             ProjectDetailSheet(
                 project = proj,
-                isAdmin = isAdmin,
+                isExecutiveBoard = isExecutiveBoard,
                 comments = comments,
-                onUpdateLifecycle = { status, progress, resp, report ->
-                    onUpdateLifecycle(proj, status, progress, resp, report)
+                onUpdateLifecycle = { status, progress, resp, report, mDate, mTime, mLoc, mNote ->
+                    onUpdateLifecycle(proj, status, progress, resp, report, mDate, mTime, mLoc, mNote)
                     selectedProject = null
                 },
                 onAddComment = { text -> onAddComment(proj.id, text) }
@@ -321,7 +328,11 @@ private fun ProjectCard(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Porteur : ${project.authorName}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(Modifier.weight(1f))
-                Icon(Icons.Outlined.ChatBubbleOutline, contentDescription = "Commentaires", tint = ext.accentIcon, modifier = Modifier.size(16.dp))
+                if (project.hasMeeting) {
+                    JcbStatusBadge("RDV : ${project.meetingDate}", MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.colorScheme.onSecondaryContainer)
+                } else {
+                    Icon(Icons.Outlined.ChatBubbleOutline, contentDescription = "Commentaires", tint = ext.accentIcon, modifier = Modifier.size(16.dp))
+                }
             }
         }
     }
@@ -330,16 +341,21 @@ private fun ProjectCard(
 @Composable
 private fun ProjectDetailSheet(
     project: ProjectInitiative,
-    isAdmin: Boolean,
+    isExecutiveBoard: Boolean,
     comments: List<ProjectComment>,
-    onUpdateLifecycle: (ProjectStatus, Long, String?, String?) -> Unit,
+    onUpdateLifecycle: (ProjectStatus, Long, String?, String?, String?, String?, String?, String?) -> Unit,
     onAddComment: (String) -> Unit
 ) {
+    val context = LocalContext.current
     var commentText by remember { mutableStateOf("") }
     var targetStatus by remember(project.id) { mutableStateOf(project.statusEnum) }
     var progress by remember(project.id) { mutableFloatStateOf(project.progressPercent.toFloat()) }
     var responsible by remember(project.id) { mutableStateOf(project.responsibleName ?: "") }
     var finalReport by remember(project.id) { mutableStateOf(project.finalReport ?: "") }
+    var meetingDate by remember(project.id) { mutableStateOf(project.meetingDate ?: "") }
+    var meetingTime by remember(project.id) { mutableStateOf(project.meetingTime ?: "") }
+    var meetingLocation by remember(project.id) { mutableStateOf(project.meetingLocation ?: "Siège social JCB, quartier Zanzan résidentiel") }
+    var meetingNote by remember(project.id) { mutableStateOf(project.meetingNote ?: "") }
 
     Column(
         modifier = Modifier
@@ -356,6 +372,64 @@ private fun ProjectDetailSheet(
         }
         Text(project.title, style = MaterialTheme.typography.headlineMedium, color = ext.headingColor)
         Text("Localité : ${project.locality} • Porteur : ${project.authorName}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+
+        if (!project.authorPhone.isNullOrBlank()) {
+            Card(
+                shape = RoundedCornerShape(14.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Téléphone du porteur", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.78f))
+                        Text(project.authorPhone, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                    }
+                    Button(
+                        onClick = {
+                            val dial = Intent(Intent.ACTION_DIAL, Uri.parse("tel:${project.authorPhone.filter { it.isDigit() || it == '+' }}"))
+                            context.startActivity(dial)
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary
+                        )
+                    ) {
+                        Icon(Icons.Outlined.Phone, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Appeler")
+                    }
+                }
+            }
+        }
+
+        if (project.hasMeeting) {
+            Card(
+                shape = RoundedCornerShape(14.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Icon(Icons.Outlined.CalendarMonth, contentDescription = null, tint = MaterialTheme.colorScheme.onSecondaryContainer, modifier = Modifier.size(18.dp))
+                        Text("Rendez-vous établi avec le Bureau", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSecondaryContainer)
+                    }
+                    Text("Date : ${project.meetingDate}${project.meetingTime?.takeIf { it.isNotBlank() }?.let { " à $it" }.orEmpty()}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSecondaryContainer)
+                    if (!project.meetingLocation.isNullOrBlank()) {
+                        Text("Lieu : ${project.meetingLocation}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSecondaryContainer)
+                    }
+                    if (!project.meetingNote.isNullOrBlank()) {
+                        Text("Note : ${project.meetingNote}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSecondaryContainer)
+                    }
+                    if (!project.meetingScheduledBy.isNullOrBlank()) {
+                        Text("Fixé par : ${project.meetingScheduledBy}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.8f))
+                    }
+                }
+            }
+        }
 
         // Lifecycle stepper dots
         Row(
@@ -392,9 +466,9 @@ private fun ProjectDetailSheet(
         if (!project.responsibleName.isNullOrBlank()) DetailBlock("Responsable désigné", project.responsibleName)
         if (!project.finalReport.isNullOrBlank()) DetailBlock("Bilan final", project.finalReport)
 
-        if (isAdmin) {
+        if (isExecutiveBoard) {
             HorizontalDivider()
-            Text("Pilotage du Bureau Exécutif", style = MaterialTheme.typography.titleMedium, color = ext.headingColor)
+            Text("Validation & Rendez-vous (Bureau Exécutif)", style = MaterialTheme.typography.titleMedium, color = ext.headingColor)
             Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 ProjectStatus.entries.forEach { st ->
                     FilterChip(
@@ -404,6 +478,10 @@ private fun ProjectDetailSheet(
                     )
                 }
             }
+            OutlinedTextField(meetingDate, { meetingDate = it }, label = { Text("Date du rendez-vous (ex: 15/01/2027)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(meetingTime, { meetingTime = it }, label = { Text("Heure (ex: 15h00)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(meetingLocation, { meetingLocation = it }, label = { Text("Lieu du rendez-vous") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(meetingNote, { meetingNote = it }, label = { Text("Consignes / pièces à apporter") }, modifier = Modifier.fillMaxWidth())
             Text("Avancement : ${progress.toInt()}%", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurface)
             Slider(
                 value = progress,
@@ -417,14 +495,25 @@ private fun ProjectDetailSheet(
             OutlinedTextField(responsible, { responsible = it }, label = { Text("Responsable désigné") }, singleLine = true, modifier = Modifier.fillMaxWidth())
             OutlinedTextField(finalReport, { finalReport = it }, label = { Text("Rapport d'avancement / bilan") }, modifier = Modifier.fillMaxWidth())
             Button(
-                onClick = { onUpdateLifecycle(targetStatus, progress.toLong(), responsible.ifBlank { null }, finalReport.ifBlank { null }) },
+                onClick = {
+                    onUpdateLifecycle(
+                        targetStatus,
+                        progress.toLong(),
+                        responsible.ifBlank { null },
+                        finalReport.ifBlank { null },
+                        meetingDate.ifBlank { null },
+                        meetingTime.ifBlank { null },
+                        meetingLocation.ifBlank { null },
+                        meetingNote.ifBlank { null }
+                    )
+                },
                 colors = ButtonDefaults.buttonColors(
                     containerColor = MaterialTheme.colorScheme.primary,
                     contentColor = MaterialTheme.colorScheme.onPrimary
                 ),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Text("Enregistrer le suivi")
+                Text(if (meetingDate.isNotBlank()) "Valider & Fixer le rendez-vous" else "Enregistrer le suivi")
             }
         }
 
@@ -473,11 +562,13 @@ private fun DetailBlock(label: String, body: String) {
 }
 
 @Composable
-private fun CreateProjectDialog(
+fun CreateProjectDialog(
+    defaultPhone: String = "",
     onDismiss: () -> Unit,
-    onSubmit: (String, String, ProjectCategory, String, String, String, String, Boolean) -> Unit
+    onSubmit: (title: String, authorPhone: String?, desc: String, cat: ProjectCategory, locality: String, objectives: String, results: String, needs: String, submitNow: Boolean) -> Unit
 ) {
     var title by remember { mutableStateOf("") }
+    var phone by remember(defaultPhone) { mutableStateOf(defaultPhone) }
     var desc by remember { mutableStateOf("") }
     var locality by remember { mutableStateOf("Bondoukou Centre") }
     var objectives by remember { mutableStateOf("") }
@@ -488,13 +579,19 @@ private fun CreateProjectDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         icon = { Icon(Icons.Outlined.RocketLaunch, contentDescription = null, tint = JcbThemeTokens.extended.accentIcon) },
-        title = { Text("Proposer une initiative") },
+        title = { Text("Soumettre une requête de projet") },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                Text(
+                    "Seuls les membres du Bureau Exécutif pourront consulter votre demande et vous contacter pour fixer un rendez-vous.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
                 OutlinedTextField(title, { title = it }, label = { Text("Titre du projet *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(phone, { phone = it }, label = { Text("Votre numéro de téléphone *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     ProjectCategory.entries.forEach { cat ->
                         FilterChip(selected = category == cat, onClick = { category = cat }, label = { Text(cat.label) })
@@ -512,14 +609,14 @@ private fun CreateProjectDialog(
                 OutlinedButton(
                     onClick = {
                         if (title.trim().length >= 3 && desc.trim().length >= 5) {
-                            onSubmit(title, desc, category, locality, objectives, results, needs, false)
+                            onSubmit(title, phone.trim().ifBlank { null }, desc, category, locality, objectives, results, needs, false)
                         }
                     }
                 ) { Text("Brouillon") }
                 Button(
                     onClick = {
-                        if (title.trim().length >= 3 && desc.trim().length >= 5) {
-                            onSubmit(title, desc, category, locality, objectives, results, needs, true)
+                        if (title.trim().length >= 3 && desc.trim().length >= 5 && phone.trim().length >= 6) {
+                            onSubmit(title, phone.trim(), desc, category, locality, objectives, results, needs, true)
                         }
                     },
                     colors = ButtonDefaults.buttonColors(

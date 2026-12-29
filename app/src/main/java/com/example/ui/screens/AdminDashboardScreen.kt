@@ -982,6 +982,11 @@ private fun NewsPublisherAdminCard(
                     }
                 }
             }
+            Text(
+                "Consigne image : privilégiez un format paysage 16:9 (ex. 1280×720 px, JPG/PNG/WebP). Les affiches en portrait sont automatiquement centrées sur fond assorti dans le carrousel sans couper le texte.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
 
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(

@@ -78,8 +78,9 @@ import com.example.data.NewsItem
 import com.example.data.NewsStatus
 import com.example.data.PublicStats
 import com.example.ui.components.JcbAnimatedLogo
+import com.example.ui.components.JcbAnnouncementCardImage
 import com.example.ui.components.JcbDrawableImage
-import com.example.ui.components.JcbNewsImage
+import com.example.ui.components.JcbNewsDetailDialog
 import com.example.ui.components.JcbSectionHeader
 import com.example.ui.components.JcbStatusBadge
 import com.example.ui.theme.JcbEmerald
@@ -109,7 +110,7 @@ fun PublicHomeScreen(
     onOpenProfile: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var expandedNewsId by remember { mutableStateOf<String?>(null) }
+    var selectedNewsForModal by remember { mutableStateOf<NewsItem?>(null) }
     val publishedNews = newsItems.filter { it.statusEnum == NewsStatus.PUBLISHED }
     val displayedNews = if (publishedNews.isNotEmpty()) publishedNews else if (isSignedIn) emptyList() else JcbReferenceData.PUBLIC_NEWS_PREVIEW
     val displayedActivities = if (isSignedIn) activities else JcbReferenceData.PUBLIC_ACTIVITIES_PREVIEW
@@ -679,24 +680,21 @@ fun PublicHomeScreen(
                                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
                                     rowItems.forEach { news ->
-                                        val isExpanded = expandedNewsId == news.id
+                                        val previewText = news.summary.ifBlank { news.content }
+                                        val needsSeeMore = news.content.length > 110 || news.content.contains('\n') || previewText.length > 110 || !news.imageDataUrl.isNullOrBlank()
                                         Card(
                                             shape = RoundedCornerShape(16.dp),
                                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                                             modifier = Modifier
                                                 .weight(1f)
                                                 .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(16.dp))
-                                                .clickable {
-                                                    expandedNewsId = if (isExpanded) null else news.id
-                                                }
+                                                .clickable { selectedNewsForModal = news }
                                         ) {
                                             Column {
                                                 if (!news.imageDataUrl.isNullOrBlank()) {
-                                                    JcbNewsImage(
+                                                    JcbAnnouncementCardImage(
                                                         imageDataUrl = news.imageDataUrl,
                                                         contentDescription = news.title,
-                                                        contentScale = ContentScale.Fit,
-                                                        enableFullScreenPreview = true,
                                                         modifier = Modifier.fillMaxWidth()
                                                     )
                                                 }
@@ -718,30 +716,27 @@ fun PublicHomeScreen(
                                                             overflow = TextOverflow.Ellipsis
                                                         )
                                                     }
-                                                    Text(news.title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
-                                                    if (isExpanded) {
+                                                    Text(
+                                                        news.title,
+                                                        style = MaterialTheme.typography.titleMedium,
+                                                        color = MaterialTheme.colorScheme.onSurface,
+                                                        maxLines = 2,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                    Text(
+                                                        previewText,
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        maxLines = 3,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                    if (needsSeeMore) {
                                                         Text(
-                                                            news.content,
-                                                            style = MaterialTheme.typography.bodyMedium,
-                                                            color = MaterialTheme.colorScheme.onSurface
-                                                        )
-                                                        Text(
-                                                            "Réduire ▲",
-                                                            style = MaterialTheme.typography.labelSmall,
-                                                            color = ext.accentIcon
-                                                        )
-                                                    } else {
-                                                        Text(
-                                                            news.summary,
-                                                            style = MaterialTheme.typography.bodySmall,
-                                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                            maxLines = 3,
-                                                            overflow = TextOverflow.Ellipsis
-                                                        )
-                                                        Text(
-                                                            if (!news.imageDataUrl.isNullOrBlank()) "Lire la suite • Appuyez sur l'image pour agrandir" else "Lire la suite ▼",
-                                                            style = MaterialTheme.typography.labelSmall,
-                                                            color = ext.accentIcon
+                                                            "Voir plus →",
+                                                            style = MaterialTheme.typography.labelMedium,
+                                                            color = ext.accentIcon,
+                                                            fontWeight = FontWeight.SemiBold,
+                                                            modifier = Modifier.padding(top = 4.dp)
                                                         )
                                                     }
                                                 }
@@ -930,6 +925,18 @@ fun PublicHomeScreen(
                 }
             }
         }
+    }
+
+    selectedNewsForModal?.let { news ->
+        JcbNewsDetailDialog(
+            title = news.title,
+            categoryLabel = news.categoryEnum.label,
+            authorName = news.authorName.ifBlank { "Secrétariat Général" },
+            content = news.content.ifBlank { news.summary },
+            imageDataUrl = news.imageDataUrl,
+            isPinned = news.pinned,
+            onDismiss = { selectedNewsForModal = null }
+        )
     }
 }
 

@@ -201,20 +201,41 @@ test("Contributions: members can only submit PENDING; only admin confirms; cross
   );
 });
 
-test("Projects: aligned public queries succeed; drafts isolated; no self-approval", async () => {
+test("Projects: only Executive Board and author can read; authorPhone & meeting RDV protected", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const beUid = "be_vp_001";
+  const beDb = testEnv.authenticatedContext(beUid).firestore();
   const adminDb = testEnv.authenticatedContext(ADMIN_UID, {
     email: ADMIN_EMAIL,
     email_verified: true,
   }).firestore();
   const ts = pastDate();
 
-  // Alice creates a draft
+  // Seed ACTIVE Executive Board member (Vice-President)
   await assertSucceeds(
-    aliceDb.collection("projects").doc("proj_draft").set({
+    adminDb.collection("users").doc(beUid).set({
+      userId: beUid,
+      nom: "Diallo",
+      prenoms: "Oumar",
+      telephone: "+2250700000050",
+      commune: "Bondoukou",
+      sectionId: "sec_bdk_centre",
+      role: "VICE_PRESIDENT",
+      status: "ACTIVE",
+      consentAccepted: true,
+      notificationsEnabled: true,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Alice submits a project request with her phone number
+  await assertSucceeds(
+    aliceDb.collection("projects").doc("proj_req_1").set({
       authorId: ALICE_UID,
       authorName: "Awa Kouadio",
+      authorPhone: "0770995601",
       sectionId: "sec_centre",
       title: "Bibliothèque de quartier",
       description: "Création d'un espace de lecture pour les jeunes de Bondoukou.",
@@ -223,38 +244,53 @@ test("Projects: aligned public queries succeed; drafts isolated; no self-approva
       objectives: "Favoriser la lecture",
       expectedResults: "300 livres disponibles",
       needs: "Étagères et livres",
-      status: "BROUILLON",
+      status: "SOUMIS",
       progressPercent: 0,
       createdAt: ts,
       updatedAt: ts,
     })
   );
 
-  // Alice cannot self-approve
+  // Alice cannot self-approve or pre-schedule her own RDV
   await assertFails(
-    aliceDb.collection("projects").doc("proj_draft").update({
+    aliceDb.collection("projects").doc("proj_req_1").update({
       status: "APPROUVE",
       updatedAt: pastDate(1000),
     })
   );
+  await assertFails(
+    aliceDb.collection("projects").doc("proj_req_1").update({
+      meetingDate: "30/12/2026",
+      updatedAt: pastDate(1000),
+    })
+  );
 
-  // Bob cannot read Alice's draft
-  await assertFails(bobDb.collection("projects").doc("proj_draft").get());
-
-  // Unfiltered query denied for member
+  // Regular member Bob CANNOT read Alice's project request or list all projects
+  await assertFails(bobDb.collection("projects").doc("proj_req_1").get());
   await assertFails(bobDb.collection("projects").get());
 
-  // Admin approves project -> Bob can now query approved projects
+  // Author Alice CAN query her own project requests
   await assertSucceeds(
-    adminDb.collection("projects").doc("proj_draft").update({
+    aliceDb.collection("projects").where("authorId", "==", ALICE_UID).get()
+  );
+
+  // Executive Board member CAN list all projects, validate, and schedule a rendez-vous
+  await assertSucceeds(beDb.collection("projects").get());
+  await assertSucceeds(
+    beDb.collection("projects").doc("proj_req_1").update({
       status: "APPROUVE",
       progressPercent: 15,
+      meetingDate: "05/01/2027",
+      meetingTime: "15h00",
+      meetingLocation: "Siège social JCB, quartier Zanzan résidentiel",
+      meetingNote: "Merci d'apporter le budget estimatif.",
+      meetingScheduledBy: "Oumar Diallo (VP)",
       updatedAt: pastDate(1000),
     })
   );
-  await assertSucceeds(
-    bobDb.collection("projects").where("status", "in", ["APPROUVE", "EN_COURS", "TERMINE"]).get()
-  );
+
+  // Even after approval, regular member Bob still CANNOT read Alice's private request & phone
+  await assertFails(bobDb.collection("projects").doc("proj_req_1").get());
 });
 
 test("Documents confidentiality and immutable audit_logs", async () => {

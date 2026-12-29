@@ -130,6 +130,23 @@ class JcbViewModel(
         admin || (p?.statusEnum == MemberStatus.ACTIVE && p.roleEnum != JcbRole.MEMBER)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), false)
 
+    /** True only for Executive Board members (mirrors Firestore isExecutiveBoard()). */
+    val isExecutiveBoard: StateFlow<Boolean> = kotlinx.coroutines.flow.combine(isAdmin, myProfile) { admin, pState ->
+        val p = (pState as? UiState.Success)?.data
+        admin || (p?.statusEnum == MemberStatus.ACTIVE && p.roleEnum in setOf(
+            JcbRole.PRESIDENT,
+            JcbRole.VICE_PRESIDENT,
+            JcbRole.SECRETARY_GENERAL,
+            JcbRole.DEPUTY_SECRETARY_GENERAL,
+            JcbRole.TREASURER,
+            JcbRole.DEPUTY_TREASURER,
+            JcbRole.CONTROL_COMMITTEE,
+            JcbRole.STATUTORY_AUDITOR,
+            JcbRole.ADVISOR,
+            JcbRole.SUPER_ADMIN
+        ))
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), false)
+
     val news: StateFlow<UiState<List<NewsItem>>> =
         kotlinx.coroutines.flow.combine(canModerateNews, isCommOfficer) { canMod, isComm -> canMod to isComm }
             .flatMapLatest { (canMod, isComm) ->
@@ -145,8 +162,8 @@ class JcbViewModel(
         }.asUiState("contributions")
 
     val projects: StateFlow<UiState<List<ProjectInitiative>>> =
-        isAdmin.flatMapLatest { admin ->
-            repository.observeProjects(currentUserId, admin)
+        isExecutiveBoard.flatMapLatest { isBe ->
+            repository.observeProjects(currentUserId, isBe)
         }.asUiState("projects")
 
     val documents: StateFlow<UiState<List<JcbDocument>>> =
@@ -367,6 +384,7 @@ class JcbViewModel(
 
     fun createProject(
         authorName: String,
+        authorPhone: String?,
         sectionId: String,
         title: String,
         description: String,
@@ -376,8 +394,8 @@ class JcbViewModel(
         expectedResults: String,
         needs: String,
         submitImmediately: Boolean
-    ) = runMutation(if (submitImmediately) "Initiative soumise au Bureau Exécutif." else "Brouillon enregistré.") {
-        repository.createProject(authorName, sectionId, title, description, category, locality, objectives, expectedResults, needs, submitImmediately)
+    ) = runMutation(if (submitImmediately) "Requête de projet transmise au Bureau Exécutif." else "Brouillon enregistré.") {
+        repository.createProject(authorName, authorPhone, sectionId, title, description, category, locality, objectives, expectedResults, needs, submitImmediately)
     }
 
     fun updateProjectLifecycle(
@@ -386,9 +404,28 @@ class JcbViewModel(
         progressPercent: Long,
         responsibleName: String?,
         finalReport: String?,
-        actorName: String
-    ) = runMutation("Projet mis à jour (${newStatus.label}).") {
-        repository.updateProjectLifecycle(project, newStatus, progressPercent, responsibleName, finalReport, actorName)
+        actorName: String,
+        meetingDate: String? = null,
+        meetingTime: String? = null,
+        meetingLocation: String? = null,
+        meetingNote: String? = null
+    ) = runMutation(
+        if (!meetingDate.isNullOrBlank()) "Rendez-vous planifié ($meetingDate) et projet mis à jour."
+        else "Projet mis à jour (${newStatus.label})."
+    ) {
+        repository.updateProjectLifecycle(
+            project = project,
+            newStatus = newStatus,
+            progressPercent = progressPercent,
+            responsibleName = responsibleName,
+            finalReport = finalReport,
+            actorName = actorName,
+            canAudit = _isAdmin.value,
+            meetingDate = meetingDate,
+            meetingTime = meetingTime,
+            meetingLocation = meetingLocation,
+            meetingNote = meetingNote
+        )
     }
 
     fun addProjectComment(projectId: String, authorName: String, text: String) {

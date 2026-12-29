@@ -63,13 +63,18 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.compose.runtime.CompositionLocalProvider
 import com.example.data.AppBranding
+import com.example.data.JcbReferenceData
 import com.example.data.JcbRepository
+import com.example.data.NewsItem
+import com.example.data.NewsStatus
 import com.example.data.PublicStats
 import com.example.data.UiState
 import com.example.data.signOutUser
 import com.example.ui.JcbViewModel
+import com.example.ui.components.JcbAnnouncementSlideBar
 import com.example.ui.components.JcbErrorBox
 import com.example.ui.components.JcbLoadingBox
+import com.example.ui.components.JcbNewsDetailDialog
 import com.example.ui.components.LocalJcbBranding
 import com.example.ui.screens.AdminDashboardScreen
 import com.example.ui.screens.AuthScreen
@@ -179,11 +184,19 @@ private fun JcbAppRoot() {
             } else {
                 val publicTabs = listOf(JcbTab.HOME, JcbTab.DUES, JcbTab.PROFILE)
                 val safePublicTab = if (currentTab in publicTabs) currentTab else JcbTab.HOME
+                val publicSlideItems = publicNews.ifEmpty { JcbReferenceData.PUBLIC_NEWS_PREVIEW }
+                var selectedSlideNews by remember { mutableStateOf<NewsItem?>(null) }
                 JcbAdaptiveScaffold(
                     visibleTabs = publicTabs,
                     currentTab = safePublicTab,
                     onSelectTab = { currentTab = it },
-                    snackbarHostState = remember { SnackbarHostState() }
+                    snackbarHostState = remember { SnackbarHostState() },
+                    topBar = {
+                        JcbAnnouncementSlideBar(
+                            items = publicSlideItems,
+                            onSelectNews = { selectedSlideNews = it }
+                        )
+                    }
                 ) { innerPadding ->
                     Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
                         when (safePublicTab) {
@@ -226,7 +239,18 @@ private fun JcbAppRoot() {
                         }
                     }
                 }
-        }
+                selectedSlideNews?.let { item ->
+                    JcbNewsDetailDialog(
+                        title = item.title,
+                        categoryLabel = item.categoryEnum.label,
+                        authorName = item.authorName.ifBlank { "Secrétariat Général" },
+                        content = item.content.ifBlank { item.summary },
+                        imageDataUrl = item.imageDataUrl,
+                        isPinned = item.pinned,
+                        onDismiss = { selectedSlideNews = null }
+                    )
+                }
+            }
         }
     } else {
         // Key by UID so switching accounts tears down listeners and creates fresh ViewModel
@@ -273,6 +297,7 @@ private fun AuthenticatedJcbWorkspace(
     )
 
     val isAdmin by vm.isAdmin.collectAsStateWithLifecycle()
+    val isExecutiveBoard by vm.isExecutiveBoard.collectAsStateWithLifecycle()
     val canModerateNews by vm.canModerateNews.collectAsStateWithLifecycle()
     val isCommOfficer by vm.isCommOfficer.collectAsStateWithLifecycle()
     val hasAssignedRole by vm.hasAssignedRole.collectAsStateWithLifecycle()
@@ -365,6 +390,8 @@ private fun AuthenticatedJcbWorkspace(
 
     val visibleTabs = if (hasAssignedRole) JcbTab.entries else listOf(JcbTab.HOME, JcbTab.DUES, JcbTab.PROFILE)
     val safeTab = if (currentTab in visibleTabs) currentTab else JcbTab.HOME
+    val publishedSlideNews = remember(news) { news.filter { it.statusEnum == NewsStatus.PUBLISHED } }
+    var selectedSlideNews by remember { mutableStateOf<NewsItem?>(null) }
     LaunchedEffect(hasAssignedRole, currentTab) {
         if (!hasAssignedRole && (currentTab == JcbTab.HUB || currentTab == JcbTab.PROJECTS)) {
             onSelectTab(JcbTab.HOME)
@@ -375,7 +402,13 @@ private fun AuthenticatedJcbWorkspace(
         visibleTabs = visibleTabs,
         currentTab = safeTab,
         onSelectTab = onSelectTab,
-        snackbarHostState = snackbarHostState
+        snackbarHostState = snackbarHostState,
+        topBar = {
+            JcbAnnouncementSlideBar(
+                items = publishedSlideNews,
+                onSelectNews = { selectedSlideNews = it }
+            )
+        }
     ) { innerPadding ->
         Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
             when (val pState = profileState) {
@@ -455,16 +488,40 @@ private fun AuthenticatedJcbWorkspace(
                             )
                             JcbTab.PROJECTS -> ProjectsScreen(
                                 isSignedIn = true,
-                                isAdmin = isAdmin,
+                                isExecutiveBoard = isExecutiveBoard,
                                 memberName = actorName,
+                                defaultPhone = profile?.telephone.orEmpty(),
                                 memberSectionId = profile?.sectionId ?: "sec_bdk_centre",
                                 projects = projects,
                                 observeComments = { id -> vm.observeProjectComments(id) },
-                                onCreateProject = { t, d, cat, loc, obj, res, needs, submit ->
-                                    vm.createProject(actorName, profile?.sectionId ?: "sec_bdk_centre", t, d, cat, loc, obj, res, needs, submit)
+                                onCreateProject = { t, phone, d, cat, loc, obj, res, needs, submit ->
+                                    vm.createProject(
+                                        authorName = actorName,
+                                        authorPhone = phone,
+                                        sectionId = profile?.sectionId ?: "sec_bdk_centre",
+                                        title = t,
+                                        description = d,
+                                        category = cat,
+                                        locality = loc,
+                                        objectives = obj,
+                                        expectedResults = res,
+                                        needs = needs,
+                                        submitImmediately = submit
+                                    )
                                 },
-                                onUpdateLifecycle = { proj, st, prog, resp, rep ->
-                                    vm.updateProjectLifecycle(proj, st, prog, resp, rep, actorName)
+                                onUpdateLifecycle = { proj, st, prog, resp, rep, mDate, mTime, mLoc, mNote ->
+                                    vm.updateProjectLifecycle(
+                                        project = proj,
+                                        newStatus = st,
+                                        progressPercent = prog,
+                                        responsibleName = resp,
+                                        finalReport = rep,
+                                        actorName = actorName,
+                                        meetingDate = mDate,
+                                        meetingTime = mTime,
+                                        meetingLocation = mLoc,
+                                        meetingNote = mNote
+                                    )
                                 },
                                 onAddComment = { projId, text -> vm.addProjectComment(projId, actorName, text) },
                                 onSignInPrompt = { onSelectTab(JcbTab.PROFILE) }
@@ -496,6 +553,22 @@ private fun AuthenticatedJcbWorkspace(
                                 sections = sections,
                                 notifications = notifs,
                                 readNotifIds = readNotifIds,
+                                myProjects = projects.filter { it.authorId == currentUserId },
+                                onSubmitProjectRequest = { t, phone, d, cat, loc, obj, res, needs, submit ->
+                                    vm.createProject(
+                                        authorName = actorName,
+                                        authorPhone = phone,
+                                        sectionId = profile?.sectionId ?: "sec_bdk_centre",
+                                        title = t,
+                                        description = d,
+                                        category = cat,
+                                        locality = loc,
+                                        objectives = obj,
+                                        expectedResults = res,
+                                        needs = needs,
+                                        submitImmediately = submit
+                                    )
+                                },
                                 onUpdateProfile = { nom, prenoms, tel, comm, notif ->
                                     vm.updateProfile(nom, prenoms, tel, comm, notif)
                                 },
@@ -511,6 +584,17 @@ private fun AuthenticatedJcbWorkspace(
             }
         }
     }
+    selectedSlideNews?.let { item ->
+        JcbNewsDetailDialog(
+            title = item.title,
+            categoryLabel = item.categoryEnum.label,
+            authorName = item.authorName.ifBlank { "Secrétariat Général" },
+            content = item.content.ifBlank { item.summary },
+            imageDataUrl = item.imageDataUrl,
+            isPinned = item.pinned,
+            onDismiss = { selectedSlideNews = null }
+        )
+    }
     }
 }
 
@@ -520,6 +604,7 @@ private fun JcbAdaptiveScaffold(
     currentTab: JcbTab,
     onSelectTab: (JcbTab) -> Unit,
     snackbarHostState: SnackbarHostState,
+    topBar: @Composable () -> Unit = {},
     content: @Composable (androidx.compose.foundation.layout.PaddingValues) -> Unit
 ) {
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -551,6 +636,7 @@ private fun JcbAdaptiveScaffold(
                     }
                 }
                 Scaffold(
+                    topBar = topBar,
                     snackbarHost = { SnackbarHost(snackbarHostState) },
                     contentWindowInsets = WindowInsets(0, 0, 0, 0),
                     modifier = Modifier.weight(1f),
@@ -559,6 +645,7 @@ private fun JcbAdaptiveScaffold(
             }
         } else {
             Scaffold(
+                topBar = topBar,
                 snackbarHost = { SnackbarHost(snackbarHostState) },
                 contentWindowInsets = WindowInsets.safeDrawing,
                 bottomBar = {

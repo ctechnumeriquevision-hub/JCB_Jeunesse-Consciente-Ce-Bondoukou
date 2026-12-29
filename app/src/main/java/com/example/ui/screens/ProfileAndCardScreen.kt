@@ -22,11 +22,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.HelpOutline
 import androidx.compose.material.icons.automirrored.outlined.Logout
 import androidx.compose.material.icons.outlined.AdminPanelSettings
+import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.ContactMail
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Gavel
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.PrivacyTip
+import androidx.compose.material.icons.outlined.RocketLaunch
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -57,6 +59,9 @@ import com.example.data.JcbReferenceData
 import com.example.data.MemberProfile
 import com.example.data.MemberStatus
 import com.example.data.NotificationItem
+import com.example.data.ProjectCategory
+import com.example.data.ProjectInitiative
+import com.example.data.ProjectStatus
 import com.example.data.Section
 import com.example.ui.components.JcbDigitalMemberCard
 import com.example.ui.components.JcbSectionHeader
@@ -73,6 +78,8 @@ fun ProfileAndCardScreen(
     sections: List<Section>,
     notifications: List<NotificationItem>,
     readNotifIds: Set<String>,
+    myProjects: List<ProjectInitiative> = emptyList(),
+    onSubmitProjectRequest: (title: String, authorPhone: String?, desc: String, cat: ProjectCategory, locality: String, objectives: String, results: String, needs: String, submitNow: Boolean) -> Unit = { _, _, _, _, _, _, _, _, _ -> },
     onUpdateProfile: (nom: String, prenoms: String, tel: String, commune: String, notifEnabled: Boolean) -> Unit,
     onMarkNotificationRead: (String) -> Unit,
     onOpenAdmin: () -> Unit,
@@ -81,6 +88,7 @@ fun ProfileAndCardScreen(
 ) {
     val ext = JcbThemeTokens.extended
     var showEditDialog by remember { mutableStateOf(false) }
+    var showProjectDialog by remember { mutableStateOf(false) }
     var infoDialogTitle by remember { mutableStateOf<String?>(null) }
     var infoDialogBody by remember { mutableStateOf("") }
 
@@ -187,6 +195,138 @@ fun ProfileAndCardScreen(
                                     checkedTrackColor = MaterialTheme.colorScheme.primary
                                 )
                             )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Member's own project requests (confidential: visible only to the author & Executive Board)
+        item {
+            Card(
+                shape = RoundedCornerShape(18.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(18.dp))
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                            Icon(Icons.Outlined.RocketLaunch, contentDescription = null, tint = ext.accentIcon)
+                            Spacer(Modifier.width(8.dp))
+                            Text("Mes requêtes de projet", style = MaterialTheme.typography.titleMedium, color = ext.headingColor)
+                        }
+                        if (myProjects.isNotEmpty()) {
+                            JcbStatusBadge("${myProjects.size}", MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.onPrimaryContainer)
+                        }
+                    }
+                    Text(
+                        "Soumettez une idée de projet avec votre numéro de téléphone. Seul le Bureau Exécutif peut consulter votre demande et fixer un rendez-vous.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Button(
+                        onClick = { showProjectDialog = true },
+                        shape = RoundedCornerShape(999.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("profile_submit_project_btn")
+                    ) {
+                        Icon(Icons.Outlined.RocketLaunch, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Soumettre une requête de projet")
+                    }
+                    if (myProjects.isEmpty()) {
+                        Text(
+                            "Aucune requête envoyée pour le moment.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else {
+                        myProjects.forEach { proj ->
+                            val (badgeBg, badgeFg) = when (proj.statusEnum) {
+                                ProjectStatus.APPROUVE, ProjectStatus.TERMINE -> MaterialTheme.colorScheme.primaryContainer to MaterialTheme.colorScheme.onPrimaryContainer
+                                ProjectStatus.EN_COURS -> MaterialTheme.colorScheme.secondaryContainer to MaterialTheme.colorScheme.onSecondaryContainer
+                                ProjectStatus.SOUMIS, ProjectStatus.EN_EXAMEN -> ext.warningContainer to ext.onWarningContainer
+                                ProjectStatus.REJETE -> MaterialTheme.colorScheme.errorContainer to MaterialTheme.colorScheme.onErrorContainer
+                                ProjectStatus.BROUILLON -> ext.neutralContainer to ext.onNeutralContainer
+                            }
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                                    .padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    JcbStatusBadge(proj.statusEnum.label, badgeBg, badgeFg)
+                                    JcbStatusBadge(proj.categoryEnum.label, MaterialTheme.colorScheme.surface, MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                Text(proj.title, style = MaterialTheme.typography.titleSmall, color = ext.headingColor)
+                                Text(
+                                    "Localité : ${proj.locality}" + (if (!proj.authorPhone.isNullOrBlank()) " • Tél. : ${proj.authorPhone}" else ""),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                if (proj.hasMeeting) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(MaterialTheme.colorScheme.primaryContainer)
+                                            .padding(10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    ) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Icon(
+                                                Icons.Outlined.CalendarMonth,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Spacer(Modifier.width(6.dp))
+                                            Text(
+                                                "Rendez-vous confirmé",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                                            )
+                                        }
+                                        val dateTime = listOfNotNull(
+                                            proj.meetingDate?.takeIf { it.isNotBlank() },
+                                            proj.meetingTime?.takeIf { it.isNotBlank() }
+                                        ).joinToString(" à ")
+                                        if (dateTime.isNotBlank()) {
+                                            Text(dateTime, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                                        }
+                                        if (!proj.meetingLocation.isNullOrBlank()) {
+                                            Text("Lieu : ${proj.meetingLocation}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                                        }
+                                        if (!proj.meetingNote.isNullOrBlank()) {
+                                            Text(proj.meetingNote, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f))
+                                        }
+                                        if (!proj.meetingScheduledBy.isNullOrBlank()) {
+                                            Text(
+                                                "Fixé par ${proj.meetingScheduledBy}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.78f)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -331,6 +471,17 @@ fun ProfileAndCardScreen(
                 ) { Text("Enregistrer") }
             },
             dismissButton = { TextButton(onClick = { showEditDialog = false }) { Text("Annuler") } }
+        )
+    }
+
+    if (showProjectDialog) {
+        CreateProjectDialog(
+            defaultPhone = profile?.telephone.orEmpty(),
+            onDismiss = { showProjectDialog = false },
+            onSubmit = { title, phone, desc, cat, loc, obj, res, needs, submitNow ->
+                onSubmitProjectRequest(title, phone, desc, cat, loc, obj, res, needs, submitNow)
+                showProjectDialog = false
+            }
         )
     }
 

@@ -37,7 +37,7 @@ import {
   STATUTES_ARTICLES,
   BYLAWS_ARTICLES,
   SANCTIONS_TABLE,
-} from "./statuts.js?v=20261229g";
+} from "./statuts.js?v=20261229i";
 
 // Exact same Firebase project & named Firestore database as the Android application
 const FIREBASE_CONFIG = {
@@ -160,8 +160,14 @@ const state = {
   privateUnsubs: [],
   newsUnsubs: [],
   newsTier: null,
+  projectsUnsubs: [],
+  projectsTier: null,
   commentUnsub: null,
   lastLogoKey: null,
+  deferredInstallPrompt: null,
+  tickerIndex: 0,
+  tickerPaused: false,
+  tickerKey: "",
 };
 
 // Helpers
@@ -241,6 +247,7 @@ onSnapshot(doc(db, "public_config", "branding"), (snap) => {
   const changed = state.lastLogoKey !== null && state.lastLogoKey !== key;
   state.lastLogoKey = key;
   renderLogoInto(document.getElementById("headerLogoRing"), null, changed);
+  syncDynamicIcons();
   if (state.tab === "admin" || state.tab === "profile" || state.tab === "home") render();
 }, (err) => {
   state.syncStatus = "error";
@@ -279,10 +286,95 @@ function isCommOfficer() {
   return state.profile.role === "COMMUNICATION_OFFICER";
 }
 
+function isExecutiveBoard() {
+  if (state.isAdmin) return true;
+  if (!state.profile || state.profile.status !== "ACTIVE") return false;
+  return [
+    "PRESIDENT",
+    "VICE_PRESIDENT",
+    "SECRETARY_GENERAL",
+    "DEPUTY_SECRETARY_GENERAL",
+    "TREASURER",
+    "DEPUTY_TREASURER",
+    "CONTROL_COMMITTEE",
+    "STATUTORY_AUDITOR",
+    "ADVISOR",
+    "SUPER_ADMIN",
+  ].includes(state.profile.role);
+}
+
 function hasAssignedRole() {
   if (state.isAdmin) return true;
   if (!state.profile || state.profile.status !== "ACTIVE") return false;
   return Boolean(state.profile.role && state.profile.role !== "MEMBER");
+}
+
+function syncDynamicIcons() {
+  const raw = state.branding?.logoDataUrl;
+  const fallbackIcon = `${ASSETS}/icon-192.png`;
+  const fallbackFav32 = `${ASSETS}/favicon-32.png`;
+  const fallbackApple = `${ASSETS}/apple-touch-icon.png`;
+  const isCustom = isSafeLogoUrl(raw);
+  document.querySelectorAll('link[rel="icon"], link[rel="shortcut icon"]').forEach((link) => {
+    if (isCustom) {
+      link.href = raw;
+      if (raw.startsWith("data:image/jpeg")) link.type = "image/jpeg";
+      else if (raw.startsWith("data:image/webp")) link.type = "image/webp";
+      else if (raw.startsWith("data:image/png")) link.type = "image/png";
+    } else if (link.getAttribute("sizes") === "32x32" || link.getAttribute("sizes") === "16x16") {
+      link.href = fallbackFav32;
+      link.type = "image/png";
+    } else {
+      link.href = fallbackIcon;
+      link.type = "image/png";
+    }
+  });
+  const apple = document.querySelector('link[rel="apple-touch-icon"]');
+  if (apple) apple.href = isCustom ? raw : fallbackApple;
+}
+
+function getTickerItems() {
+  return state.news.filter((n) => getNewsStatus(n) === "PUBLISHED");
+}
+
+function renderTickerSlide(direction = "next") {
+  const bar = document.getElementById("announcementSlideBar");
+  if (!bar) return;
+  const items = getTickerItems();
+  if (items.length === 0) {
+    bar.classList.add("hidden");
+    return;
+  }
+  bar.classList.remove("hidden");
+  state.tickerIndex = ((state.tickerIndex % items.length) + items.length) % items.length;
+  const item = items[state.tickerIndex];
+  const badge = document.getElementById("tickerBadge");
+  const text = document.getElementById("tickerText");
+  const counter = document.getElementById("tickerCounter");
+  const controls = document.getElementById("tickerControls");
+  if (badge) badge.textContent = item.pinned ? "À LA UNE" : (item.category || "ANNONCE");
+  if (text) {
+    text.textContent = item.title || "";
+    text.classList.remove("slide-next", "slide-prev");
+    void text.offsetWidth;
+    text.classList.add(direction === "prev" ? "slide-prev" : "slide-next");
+  }
+  if (counter) {
+    counter.textContent = `${state.tickerIndex + 1}/${items.length}`;
+    counter.classList.toggle("hidden", items.length <= 1);
+  }
+  if (controls) {
+    controls.classList.toggle("hidden", items.length <= 1);
+  }
+}
+
+function syncAnnouncementBar() {
+  const items = getTickerItems();
+  const key = items.map((x) => `${x.id}:${x.title}:${x.pinned ? 1 : 0}`).join("|");
+  if (key === state.tickerKey) return;
+  state.tickerKey = key;
+  if (state.tickerIndex >= items.length) state.tickerIndex = 0;
+  renderTickerSlide("next");
 }
 
 function syncNavVisibility() {
@@ -300,6 +392,28 @@ function syncNavVisibility() {
   const bottomNav = document.getElementById("bottomNav");
   if (bottomNav) {
     bottomNav.dataset.cols = full ? "5" : "3";
+  }
+  syncFooter();
+  syncAnnouncementBar();
+}
+
+function syncFooter() {
+  const footer = document.getElementById("siteFooter");
+  if (!footer) return;
+  const full = hasAssignedRole();
+  footer.querySelectorAll("[data-footer-restricted]").forEach((el) => {
+    el.classList.toggle("hidden", !full);
+  });
+  const logoEl = document.getElementById("footerLogoRing");
+  if (logoEl && !logoEl.dataset.rendered) {
+    renderLogoInto(logoEl, null, false);
+    logoEl.dataset.rendered = "1";
+  } else if (logoEl && state.lastLogoKey) {
+    renderLogoInto(logoEl, null, false);
+  }
+  const installBtn = document.getElementById("pwaInstallBtn");
+  if (installBtn) {
+    installBtn.classList.toggle("hidden", !state.deferredInstallPrompt);
   }
 }
 
@@ -368,9 +482,35 @@ function attachNewsListeners(force = false) {
 
 attachNewsListeners(true);
 
+function clearProjectsListeners() {
+  state.projectsUnsubs.forEach((u) => u());
+  state.projectsUnsubs = [];
+  state.projectsTier = null;
+}
+
+function attachProjectsListener(force = false) {
+  if (!state.user) {
+    clearProjectsListeners();
+    state.projects = [];
+    return;
+  }
+  const tier = isExecutiveBoard() ? "be" : "own";
+  if (!force && state.projectsTier === tier && state.projectsUnsubs.length > 0) return;
+  clearProjectsListeners();
+  state.projectsTier = tier;
+  const q = tier === "be"
+    ? collection(db, "projects")
+    : query(collection(db, "projects"), where("authorId", "==", state.user.uid));
+  state.projectsUnsubs.push(onSnapshot(q, (s) => {
+    state.projects = s.docs.map((d) => ({ id: d.id, ...d.data() }));
+    render();
+  }, onDbError(tier === "be" ? "projets (Bureau Exécutif)" : "mes requêtes de projet")));
+}
+
 function clearPrivateListeners() {
   state.privateUnsubs.forEach((u) => u());
   state.privateUnsubs = [];
+  clearProjectsListeners();
   if (state.commentUnsub) {
     state.commentUnsub();
     state.commentUnsub = null;
@@ -395,6 +535,7 @@ function attachPrivateListeners(user, isAdmin) {
   track(onSnapshot(doc(db, "users", user.uid), (s) => {
     state.profile = s.exists() ? { id: s.id, ...s.data() } : null;
     attachNewsListeners(false);
+    attachProjectsListener(false);
     render();
   }, onDbError("profil")));
   track(onSnapshot(collection(db, "sections"), (s) => {
@@ -406,6 +547,7 @@ function attachPrivateListeners(user, isAdmin) {
     render();
   }, onDbError("bureau")));
   attachNewsListeners(true);
+  attachProjectsListener(true);
   track(onSnapshot(collection(db, "activities"), (s) => {
     state.activities = s.docs.map((d) => ({ id: d.id, ...d.data() }));
     render();
@@ -428,10 +570,6 @@ function attachPrivateListeners(user, isAdmin) {
   }, onDbError("cotisations")));
 
   if (isAdmin) {
-    track(onSnapshot(collection(db, "projects"), (s) => {
-      state.projects = s.docs.map((d) => ({ id: d.id, ...d.data() }));
-      render();
-    }, onDbError("projets")));
     track(onSnapshot(collection(db, "users"), (s) => {
       state.allUsers = s.docs.map((d) => ({ id: d.id, ...d.data() }));
       render();
@@ -449,21 +587,6 @@ function attachPrivateListeners(user, isAdmin) {
       render();
     }, onDbError("notifications")));
   } else {
-    let own = [], pub = [];
-    const mergeProjects = () => {
-      const m = new Map();
-      [...own, ...pub].forEach((p) => m.set(p.id, p));
-      state.projects = Array.from(m.values());
-      render();
-    };
-    track(onSnapshot(query(collection(db, "projects"), where("authorId", "==", user.uid)), (s) => {
-      own = s.docs.map((d) => ({ id: d.id, ...d.data() }));
-      mergeProjects();
-    }, onDbError("mes projets")));
-    track(onSnapshot(query(collection(db, "projects"), where("status", "in", ["APPROUVE", "EN_COURS", "TERMINE"])), (s) => {
-      pub = s.docs.map((d) => ({ id: d.id, ...d.data() }));
-      mergeProjects();
-    }, onDbError("projets publics")));
     track(onSnapshot(query(collection(db, "notifications"), where("targetUserId", "in", ["ALL", user.uid])), (s) => {
       state.notifications = s.docs.map((d) => ({ id: d.id, ...d.data() }));
       render();
@@ -723,6 +846,20 @@ async function compressAnnouncementImage(file) {
   });
 }
 
+function renderNewsCardMediaHtml(url, alt) {
+  if (!isSafeLogoUrl(url)) {
+    return `<div class="news-media-card news-media-placeholder" aria-hidden="true"><span>JCB</span></div>`;
+  }
+  const safeAlt = esc(alt || "Illustration d'annonce");
+  return `
+    <div class="news-media-card zoomable" role="button" tabindex="0" aria-label="Agrandir l'image : ${safeAlt}" data-zoom-img="${esc(url)}" data-zoom-alt="${safeAlt}">
+      <img class="news-media-bg" src="${esc(url)}" alt="" aria-hidden="true" loading="lazy" />
+      <img class="news-media-fg" src="${esc(url)}" alt="${safeAlt}" loading="lazy" />
+      <span class="news-zoom-hint" aria-hidden="true">🔍 Agrandir</span>
+    </div>
+  `;
+}
+
 function renderNewsBannerHtml(url, alt, { zoomable = true } = {}) {
   if (!isSafeLogoUrl(url)) return "";
   const safeAlt = esc(alt || "Illustration d'annonce");
@@ -775,6 +912,70 @@ function openImageLightbox(url, alt) {
   lb.classList.remove("hidden");
 }
 
+function ensureNewsDetailModal() {
+  let modal = document.getElementById("newsDetailModal");
+  if (modal) return modal;
+  modal = document.createElement("div");
+  modal.id = "newsDetailModal";
+  modal.className = "news-modal hidden";
+  modal.setAttribute("role", "dialog");
+  modal.setAttribute("aria-modal", "true");
+  modal.setAttribute("aria-label", "Détail de l'annonce");
+  modal.innerHTML = `
+    <div class="news-modal-dialog">
+      <button type="button" class="news-modal-close" id="newsModalClose" aria-label="Fermer l'annonce">✕</button>
+      <div id="newsModalMedia"></div>
+      <div class="news-modal-body">
+        <div id="newsModalBadges" style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;"></div>
+        <h2 id="newsModalTitle"></h2>
+        <div class="muted" id="newsModalMeta"></div>
+        <div class="divider"></div>
+        <p class="news-modal-text" id="newsModalText"></p>
+        <div style="margin-top:8px;">
+          <button type="button" class="btn btn-primary" id="newsModalDismissBtn" style="width:100%;">Fermer</button>
+        </div>
+      </div>
+    </div>
+  `;
+  document.body.appendChild(modal);
+  const close = () => {
+    modal.classList.remove("open");
+    setTimeout(() => modal.classList.add("hidden"), 200);
+  };
+  modal.addEventListener("click", (e) => {
+    if (e.target === modal) close();
+  });
+  modal.querySelector("#newsModalClose").addEventListener("click", close);
+  modal.querySelector("#newsModalDismissBtn").addEventListener("click", close);
+  window.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && !modal.classList.contains("hidden")) close();
+  });
+  return modal;
+}
+
+function openNewsDetailModal(newsItem) {
+  if (!newsItem) return;
+  const modal = ensureNewsDetailModal();
+  const mediaWrap = modal.querySelector("#newsModalMedia");
+  if (isSafeLogoUrl(newsItem.imageDataUrl)) {
+    mediaWrap.innerHTML = renderNewsBannerHtml(newsItem.imageDataUrl, newsItem.title, { zoomable: true });
+    mediaWrap.querySelectorAll("[data-zoom-img]").forEach((el) => {
+      el.addEventListener("click", () => openImageLightbox(el.dataset.zoomImg, el.dataset.zoomAlt));
+    });
+  } else {
+    mediaWrap.innerHTML = "";
+  }
+  modal.querySelector("#newsModalBadges").innerHTML = `
+    <span class="badge">${esc(newsItem.category || "ANNONCE")}</span>
+    ${newsItem.pinned ? `<span class="badge gold">À la une</span>` : ""}
+  `;
+  modal.querySelector("#newsModalTitle").textContent = newsItem.title || "";
+  modal.querySelector("#newsModalMeta").textContent = `Publié par ${newsItem.authorName || "Secrétariat Général"}`;
+  modal.querySelector("#newsModalText").textContent = newsItem.content || newsItem.summary || "";
+  modal.classList.remove("hidden");
+  requestAnimationFrame(() => modal.classList.add("open"));
+}
+
 function renderNewsPublisherCard({ idPrefix = "adminNews", isMod = true } = {}) {
   const editing = state.editingNewsId ? state.news.find((n) => n.id === state.editingNewsId) : null;
   const previewUrl = state.pendingNewsImageUrl !== null ? state.pendingNewsImageUrl : (editing?.imageDataUrl || null);
@@ -804,6 +1005,9 @@ function renderNewsPublisherCard({ idPrefix = "adminNews", isMod = true } = {}) 
           <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
             <input type="file" id="${idPrefix}File" accept="image/png,image/jpeg,image/webp" style="flex:1;min-width:200px;" />
             ${previewUrl ? `<button type="button" class="btn btn-outline" id="${idPrefix}ClearImg">Retirer l'image</button>` : ""}
+          </div>
+          <div class="news-upload-tip">
+            📐 <strong>Format recommandé :</strong> Paysage <strong>16:9</strong> (ex. 1280×720 px, JPG/PNG/WebP). Les affiches en portrait sont centrées automatiquement sur un fond assorti sans couper le texte.
           </div>
         </div>
         <div class="field" style="margin-bottom:0;">
@@ -955,25 +1159,22 @@ function renderHome() {
         </div>
         <div class="news-grid">
           ${pubNews.map((n) => {
-            const previewText = n.summary || (n.content ? n.content.slice(0, 140) : "");
-            const hasFullText = Boolean(n.content && n.content.trim().length > 0 && (n.content.trim() !== previewText.trim()));
+            const previewText = n.summary || n.content || "";
             return `
-            <article class="card stack news-card">
-              ${renderNewsBannerHtml(n.imageDataUrl, n.title)}
-              <div class="row-between">
-                <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
-                  <span class="badge">${esc(n.category)}</span>
-                  ${n.pinned ? `<span class="badge gold">À la une</span>` : ""}
+            <article class="card news-card">
+              ${renderNewsCardMediaHtml(n.imageDataUrl, n.title)}
+              <div class="news-card-content">
+                <div class="row-between">
+                  <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+                    <span class="badge">${esc(n.category)}</span>
+                    ${n.pinned ? `<span class="badge gold">À la une</span>` : ""}
+                  </div>
+                  <span class="muted news-author">${esc(n.authorName || "Secrétariat Général")}</span>
                 </div>
-                <span class="muted">${esc(n.authorName || "Secrétariat Général")}</span>
+                <h3 class="news-card-title">${esc(n.title)}</h3>
+                ${previewText ? `<p class="muted news-card-excerpt">${esc(previewText)}</p>` : `<p class="muted news-card-excerpt"></p>`}
+                <button type="button" class="btn btn-outline news-see-more" data-news-open="${esc(n.id)}">Voir plus →</button>
               </div>
-              <h3>${esc(n.title)}</h3>
-              ${previewText ? `<p class="muted">${esc(previewText)}</p>` : ""}
-              ${hasFullText ? `
-                <details class="news-details">
-                  <summary>Lire l'annonce complète</summary>
-                  <p class="news-full-text">${esc(n.content)}</p>
-                </details>` : ""}
             </article>`;
           }).join("")}
         </div>
@@ -1132,48 +1333,113 @@ function renderHub() {
   `;
 }
 
+function renderMeetingBoxHtml(p) {
+  if (!p.meetingDate && !p.meetingTime && !p.meetingLocation && !p.meetingNote) return "";
+  const dt = [p.meetingDate, p.meetingTime].filter(Boolean).join(" à ");
+  return `
+    <div class="rdv-box">
+      <div style="font-weight:700;">📅 Rendez-vous confirmé</div>
+      ${dt ? `<div>${esc(dt)}</div>` : ""}
+      ${p.meetingLocation ? `<div>Lieu : ${esc(p.meetingLocation)}</div>` : ""}
+      ${p.meetingNote ? `<div class="muted" style="color:inherit;opacity:0.86;">${esc(p.meetingNote)}</div>` : ""}
+      ${p.meetingScheduledBy ? `<div style="font-size:0.75rem;opacity:0.78;">Fixé par ${esc(p.meetingScheduledBy)}</div>` : ""}
+    </div>
+  `;
+}
+
 function renderProjects() {
+  const isBe = isExecutiveBoard();
+  const visible = isBe ? state.projects : state.projects.filter((p) => p.authorId === state.user?.uid);
   const filtered = state.projectCategory
-    ? state.projects.filter((p) => p.category === state.projectCategory)
-    : state.projects;
+    ? visible.filter((p) => p.category === state.projectCategory)
+    : visible;
+  const defaultPhone = state.profile?.telephone || "";
   return `
     <div class="hero">
-      <span class="eyebrow">Module stratégique</span>
+      <span class="eyebrow">${isBe ? "Espace Bureau Exécutif (Confidentiel)" : "Mes requêtes de projet"}</span>
       <h2>Projets & Initiatives</h2>
-      <p>1. Soumission → 2. Examen → 3. Validation → 4. Mise en œuvre → 5. Suivi → 6. Bilan</p>
+      <p>${isBe
+        ? "Seuls les membres du Bureau Exécutif peuvent consulter les requêtes déposées, appeler les porteurs de projet et planifier un rendez-vous."
+        : "Soumettez votre idée avec votre numéro de téléphone. Seul le Bureau Exécutif peut consulter votre demande et fixer un rendez-vous."}</p>
     </div>
     <div class="chips">
-      <button class="chip ${!state.projectCategory ? "active" : ""}" data-pcat="">Tous (${state.projects.length})</button>
+      <button class="chip ${!state.projectCategory ? "active" : ""}" data-pcat="">Tous (${visible.length})</button>
       ${PROJECT_CATEGORIES.map(([k, l]) => `<button class="chip ${state.projectCategory === k ? "active" : ""}" data-pcat="${k}">${l}</button>`).join("")}
     </div>
     ${!state.user
-      ? `<div class="card stack"><p class="muted">Inscrivez-vous ou connectez-vous pour proposer vos initiatives et suivre leur cycle de vie.</p><button class="btn btn-primary" id="projLoginBtn" style="align-self:flex-start;">S'inscrire / Se connecter</button></div>`
+      ? `<div class="card stack"><p class="muted">Inscrivez-vous ou connectez-vous pour proposer vos initiatives.</p><button class="btn btn-primary" id="projLoginBtn" style="align-self:flex-start;">S'inscrire / Se connecter</button></div>`
       : `<div class="card stack">
-          <h3>Proposer une nouvelle initiative</h3>
+          <h3>Proposer une nouvelle requête de projet</h3>
           <form id="newProjectForm" class="stack">
             <div class="grid grid-2">
-              <div class="field"><label>Titre *</label><input name="title" required minlength="3" /></div>
-              <div class="field"><label>Localité *</label><input name="locality" value="Bondoukou Centre" required /></div>
+              <div class="field" style="margin-bottom:0;"><label>Titre *</label><input name="title" required minlength="3" /></div>
+              <div class="field" style="margin-bottom:0;"><label>Votre téléphone *</label><input name="authorPhone" type="tel" value="${esc(defaultPhone)}" required minlength="6" placeholder="Ex : 07 00 00 00 00" /></div>
+              <div class="field" style="margin-bottom:0;"><label>Localité *</label><input name="locality" value="Bondoukou Centre" required /></div>
+              <div class="field" style="margin-bottom:0;"><label>Catégorie</label><select name="category">${PROJECT_CATEGORIES.map(([k, l]) => `<option value="${k}">${l}</option>`).join("")}</select></div>
             </div>
-            <div class="field"><label>Catégorie</label><select name="category">${PROJECT_CATEGORIES.map(([k, l]) => `<option value="${k}">${l}</option>`).join("")}</select></div>
-            <div class="field"><label>Description *</label><textarea name="description" rows="2" required minlength="5"></textarea></div>
-            <div class="field"><label>Objectifs</label><input name="objectives" /></div>
+            <div class="field" style="margin-bottom:0;"><label>Description *</label><textarea name="description" rows="2" required minlength="5"></textarea></div>
+            <div class="field" style="margin-bottom:0;"><label>Objectifs</label><input name="objectives" /></div>
             <button class="btn btn-primary" type="submit" style="align-self:flex-start;">Soumettre au Bureau Exécutif</button>
           </form>
         </div>`}
     <div class="stack">
       ${filtered.length === 0
-        ? `<div class="card muted">Aucun projet dans cette catégorie.</div>`
+        ? `<div class="card muted">${isBe ? "Aucune requête dans cette catégorie." : "Vous n'avez aucune requête de projet dans cette catégorie."}</div>`
         : filtered.map((p) => `
           <div class="card stack">
             <div class="row-between">
-              <span class="badge">${esc(p.status)}</span>
-              <span class="badge gold">${esc(p.category)}</span>
+              <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+                <span class="badge">${esc(p.status)}</span>
+                <span class="badge gold">${esc(p.category)}</span>
+              </div>
+              <strong>${p.progressPercent ?? 0}%</strong>
             </div>
             <h3>${esc(p.title)}</h3>
             <p class="muted">${esc(p.description)}</p>
-            <div class="row-between muted"><span>📍 ${esc(p.locality)} • Porteur : ${esc(p.authorName)}</span><strong>${p.progressPercent ?? 0}%</strong></div>
+            <div class="row-between muted">
+              <span>📍 ${esc(p.locality)} • Porteur : <strong>${esc(p.authorName)}</strong></span>
+              ${p.authorPhone ? `<span>📞 ${esc(p.authorPhone)}</span>` : ""}
+            </div>
             <div class="progress-track"><div class="progress-fill" style="width:${Math.min(100, Math.max(0, p.progressPercent ?? 0))}%"></div></div>
+            ${renderMeetingBoxHtml(p)}
+            ${isBe ? `
+              <div class="divider"></div>
+              <div class="row-between">
+                <strong>Validation & Rendez-vous (Bureau Exécutif)</strong>
+                ${p.authorPhone ? `<a class="btn btn-primary call-btn" href="tel:${esc(String(p.authorPhone).replace(/\s+/g, ""))}">📞 Appeler l'auteur</a>` : ""}
+              </div>
+              <form class="stack" data-project-rdv-form="${esc(p.id)}">
+                <div class="grid grid-2">
+                  <div class="field" style="margin-bottom:0;">
+                    <label>Statut</label>
+                    <select name="status">
+                      ${PROJECT_STATUSES.map(([k, l]) => `<option value="${k}" ${(p.status || "SOUMIS") === k ? "selected" : ""}>${l}</option>`).join("")}
+                    </select>
+                  </div>
+                  <div class="field" style="margin-bottom:0;">
+                    <label>Avancement (%)</label>
+                    <input type="number" name="progressPercent" min="0" max="100" value="${Number(p.progressPercent ?? 0)}" />
+                  </div>
+                  <div class="field" style="margin-bottom:0;">
+                    <label>Date du rendez-vous</label>
+                    <input type="date" name="meetingDate" value="${esc(p.meetingDate || "")}" />
+                  </div>
+                  <div class="field" style="margin-bottom:0;">
+                    <label>Heure</label>
+                    <input type="time" name="meetingTime" value="${esc(p.meetingTime || "")}" />
+                  </div>
+                </div>
+                <div class="field" style="margin-bottom:0;">
+                  <label>Lieu du rendez-vous</label>
+                  <input name="meetingLocation" value="${esc(p.meetingLocation || "Siège JCB — Bondoukou Zanzan")}" placeholder="Ex : Siège JCB — Quartier Zanzan" />
+                </div>
+                <div class="field" style="margin-bottom:0;">
+                  <label>Note / Message à l'auteur</label>
+                  <input name="meetingNote" value="${esc(p.meetingNote || "")}" placeholder="Ex : Veuillez apporter le budget estimatif" />
+                </div>
+                <button type="submit" class="btn btn-primary" style="align-self:flex-start;">Valider & Fixer le rendez-vous</button>
+              </form>
+            ` : ""}
           </div>`).join("")}
     </div>
   `;
@@ -1351,6 +1617,39 @@ function renderProfile() {
         </div>
       </div>
     </div>
+    ${(() => {
+      const myProjects = state.projects.filter((x) => x.authorId === state.user?.uid);
+      const defaultPhone = p?.telephone || "";
+      return `
+      <div class="card stack">
+        <div class="row-between">
+          <h3>Mes requêtes de projet</h3>
+          <span class="badge">${myProjects.length}</span>
+        </div>
+        <p class="muted">Soumettez une requête avec votre numéro de téléphone. Seul le Bureau Exécutif pourra consulter votre dossier et fixer un rendez-vous.</p>
+        <form id="profileProjectForm" class="stack">
+          <div class="grid grid-2">
+            <div class="field" style="margin-bottom:0;"><label>Titre du projet *</label><input name="title" required minlength="3" placeholder="Ex : Atelier numérique pour jeunes" /></div>
+            <div class="field" style="margin-bottom:0;"><label>Votre téléphone *</label><input name="authorPhone" type="tel" value="${esc(defaultPhone)}" required minlength="6" placeholder="Ex : 07 00 00 00 00" /></div>
+            <div class="field" style="margin-bottom:0;"><label>Localité *</label><input name="locality" value="${esc(p?.commune || "Bondoukou Centre")}" required /></div>
+            <div class="field" style="margin-bottom:0;"><label>Catégorie</label><select name="category">${PROJECT_CATEGORIES.map(([k, l]) => `<option value="${k}">${l}</option>`).join("")}</select></div>
+          </div>
+          <div class="field" style="margin-bottom:0;"><label>Description *</label><textarea name="description" rows="2" required minlength="5" placeholder="Présentez votre initiative…"></textarea></div>
+          <button type="submit" class="btn btn-primary" style="align-self:flex-start;">Soumettre ma requête au BE</button>
+        </form>
+        ${myProjects.length === 0
+          ? `<p class="muted">Aucune requête envoyée pour le moment.</p>`
+          : myProjects.map((proj) => `
+            <div style="padding:12px;border-radius:14px;background:var(--surface-variant);" class="stack">
+              <div class="row-between">
+                <strong>${esc(proj.title)}</strong>
+                <span class="badge">${esc(proj.status)}</span>
+              </div>
+              <div class="muted">📍 ${esc(proj.locality)}${proj.authorPhone ? ` • 📞 ${esc(proj.authorPhone)}` : ""}</div>
+              ${renderMeetingBoxHtml(proj)}
+            </div>`).join("")}
+      </div>`;
+    })()}
     <div class="card stack">
       <h3>Notifications officielles</h3>
       ${state.notifications.length === 0
@@ -1578,6 +1877,23 @@ function render() {
       }
     });
   });
+  main.querySelectorAll(".news-media-fg").forEach((img) => {
+    const classify = () => {
+      if (img.naturalWidth > 0 && img.naturalHeight > 0 && img.naturalWidth >= img.naturalHeight * 1.15) {
+        img.classList.add("is-landscape");
+      } else {
+        img.classList.add("is-portrait");
+      }
+    };
+    if (img.complete) classify();
+    else img.addEventListener("load", classify, { once: true });
+  });
+  main.querySelectorAll("[data-news-open]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const item = state.news.find((x) => x.id === btn.dataset.newsOpen);
+      if (item) openNewsDetailModal(item);
+    });
+  });
   ["heroJoinBtn", "hubLoginBtn", "projLoginBtn", "duesLoginBtn"].forEach((id) => {
     const b = document.getElementById(id);
     if (b) b.addEventListener("click", () => openAuthPortal("register"));
@@ -1779,21 +2095,24 @@ function render() {
     });
   }
 
-  // New project
-  const npForm = document.getElementById("newProjectForm");
-  if (npForm) {
+  // New project (from Projets tab or Profil card)
+  ["newProjectForm", "profileProjectForm"].forEach((formId) => {
+    const npForm = document.getElementById(formId);
+    if (!npForm) return;
     npForm.addEventListener("submit", async (e) => {
       e.preventDefault();
+      if (!state.user) return openAuthPortal("register");
       const fd = new FormData(npForm);
       const authorName = state.profile ? `${state.profile.prenoms} ${state.profile.nom}`.trim() : (state.user.displayName || "Membre JCB");
-      await addDoc(collection(db, "projects"), {
+      const authorPhone = String(fd.get("authorPhone") || state.profile?.telephone || "").trim();
+      const payload = {
         authorId: state.user.uid,
         authorName,
         sectionId: state.profile?.sectionId || "sec_bdk_centre",
-        title: String(fd.get("title")).trim(),
-        description: String(fd.get("description")).trim(),
-        category: String(fd.get("category")),
-        locality: String(fd.get("locality")).trim(),
+        title: String(fd.get("title") || "").trim(),
+        description: String(fd.get("description") || "").trim(),
+        category: String(fd.get("category") || "COMMUNAUTAIRE"),
+        locality: String(fd.get("locality") || "Bondoukou Centre").trim(),
         objectives: String(fd.get("objectives") || "").trim(),
         expectedResults: "",
         needs: "",
@@ -1801,12 +2120,53 @@ function render() {
         progressPercent: 0,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
-      });
-      npForm.reset();
-      await syncPublicStats();
-      showToast("Initiative soumise au Bureau Exécutif.");
+      };
+      if (authorPhone) payload.authorPhone = authorPhone.slice(0, 30);
+      try {
+        await addDoc(collection(db, "projects"), payload);
+        npForm.reset();
+        await syncPublicStats();
+        showToast("Requête envoyée au Bureau Exécutif !");
+      } catch (err) {
+        showActionErr("projet", err);
+      }
     });
-  }
+  });
+
+  // Executive Board project validation & rendez-vous scheduling
+  main.querySelectorAll("[data-project-rdv-form]").forEach((formEl) => {
+    formEl.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      if (!isExecutiveBoard()) return showToast("Action réservée au Bureau Exécutif.");
+      const projId = formEl.dataset.projectRdvForm;
+      const fd = new FormData(formEl);
+      const status = String(fd.get("status") || "APPROUVE");
+      const progressPercent = Math.min(100, Math.max(0, Math.round(Number(fd.get("progressPercent") || 0))));
+      const meetingDate = String(fd.get("meetingDate") || "").trim();
+      const meetingTime = String(fd.get("meetingTime") || "").trim();
+      const meetingLocation = String(fd.get("meetingLocation") || "").trim();
+      const meetingNote = String(fd.get("meetingNote") || "").trim();
+      const actorName = state.profile ? `${state.profile.prenoms} ${state.profile.nom}`.trim() : (state.user?.displayName || "Bureau Exécutif");
+      const payload = {
+        status,
+        progressPercent,
+        updatedAt: serverTimestamp(),
+      };
+      if (meetingDate) payload.meetingDate = meetingDate.slice(0, 40);
+      if (meetingTime) payload.meetingTime = meetingTime.slice(0, 30);
+      if (meetingLocation) payload.meetingLocation = meetingLocation.slice(0, 160);
+      if (meetingNote) payload.meetingNote = meetingNote.slice(0, 400);
+      if (meetingDate || meetingTime || meetingLocation || meetingNote) {
+        payload.meetingScheduledBy = actorName.slice(0, 120);
+      }
+      try {
+        await updateDoc(doc(db, "projects", projId), payload);
+        showToast(meetingDate ? "Requête validée et rendez-vous fixé !" : "Suivi du projet enregistré.");
+      } catch (err) {
+        showActionErr("rendez-vous projet", err);
+      }
+    });
+  });
 
   // Dues declaration
   const duesForm = document.getElementById("duesForm");
@@ -2221,5 +2581,96 @@ function render() {
     });
   });
 }
+
+// Wire static footer navigation & PWA installation
+document.querySelectorAll("#siteFooter [data-tab]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    setTab(btn.dataset.tab);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  });
+});
+
+window.addEventListener("beforeinstallprompt", (e) => {
+  e.preventDefault();
+  state.deferredInstallPrompt = e;
+  syncFooter();
+});
+
+window.addEventListener("appinstalled", () => {
+  state.deferredInstallPrompt = null;
+  syncFooter();
+  showToast("JCB Bondoukou installé sur votre écran !");
+});
+
+const pwaInstallBtn = document.getElementById("pwaInstallBtn");
+if (pwaInstallBtn) {
+  pwaInstallBtn.addEventListener("click", async () => {
+    if (!state.deferredInstallPrompt) return;
+    state.deferredInstallPrompt.prompt();
+    try {
+      await state.deferredInstallPrompt.userChoice;
+    } catch {}
+    state.deferredInstallPrompt = null;
+    syncFooter();
+  });
+}
+
+if ("serviceWorker" in navigator) {
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("./sw.js").catch(() => {});
+  });
+}
+
+// Wire fixed top announcement slide bar (auto-slide every 4.5s, pause on hover)
+let tickerTimer = null;
+function restartTickerTimer() {
+  if (tickerTimer) clearInterval(tickerTimer);
+  tickerTimer = setInterval(() => {
+    if (state.tickerPaused) return;
+    const items = getTickerItems();
+    if (items.length <= 1) return;
+    state.tickerIndex = (state.tickerIndex + 1) % items.length;
+    renderTickerSlide("next");
+  }, 4500);
+}
+
+const tickerBar = document.getElementById("announcementSlideBar");
+if (tickerBar) {
+  tickerBar.addEventListener("mouseenter", () => { state.tickerPaused = true; });
+  tickerBar.addEventListener("mouseleave", () => { state.tickerPaused = false; });
+  tickerBar.addEventListener("focusin", () => { state.tickerPaused = true; });
+  tickerBar.addEventListener("focusout", () => { state.tickerPaused = false; });
+}
+const tickerViewport = document.getElementById("tickerViewport");
+if (tickerViewport) {
+  tickerViewport.addEventListener("click", () => {
+    const items = getTickerItems();
+    const item = items[state.tickerIndex];
+    if (item) openNewsDetailModal(item);
+  });
+}
+const tickerPrevBtn = document.getElementById("tickerPrevBtn");
+if (tickerPrevBtn) {
+  tickerPrevBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    const items = getTickerItems();
+    if (items.length <= 1) return;
+    state.tickerIndex = (state.tickerIndex - 1 + items.length) % items.length;
+    renderTickerSlide("prev");
+    restartTickerTimer();
+  });
+}
+const tickerNextBtn = document.getElementById("tickerNextBtn");
+if (tickerNextBtn) {
+  tickerNextBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    const items = getTickerItems();
+    if (items.length <= 1) return;
+    state.tickerIndex = (state.tickerIndex + 1) % items.length;
+    renderTickerSlide("next");
+    restartTickerTimer();
+  });
+}
+restartTickerTimer();
 
 render();

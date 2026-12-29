@@ -827,8 +827,8 @@ class JcbRepository(
     }
 
     // --- PROJECTS & INITIATIVES ---
-    fun observeProjects(uid: String, isAdmin: Boolean): Flow<List<ProjectInitiative>> = flow {
-        if (isAdmin) {
+    fun observeProjects(uid: String, isExecutiveBoard: Boolean): Flow<List<ProjectInitiative>> = flow {
+        if (isExecutiveBoard) {
             emitAll(
                 db.collection("projects").snapshots()
                     .map { snap ->
@@ -838,25 +838,22 @@ class JcbRepository(
                     .catch { error -> logIfActive(error, OperationType.LIST, "projects", uid); throw error }
             )
         } else {
-            val ownFlow = db.collection("projects")
-                .whereEqualTo("authorId", uid)
-                .snapshots()
-                .map { it.toObjects(ProjectInitiative::class.java, estimate) }
-            val publicFlow = db.collection("projects")
-                .whereIn("status", listOf("APPROUVE", "EN_COURS", "TERMINE"))
-                .snapshots()
-                .map { it.toObjects(ProjectInitiative::class.java, estimate) }
             emitAll(
-                combine(ownFlow, publicFlow) { own, pub ->
-                    (own + pub).distinctBy { it.id }
-                        .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
-                }.catch { error -> logIfActive(error, OperationType.LIST, "projects", uid); throw error }
+                db.collection("projects")
+                    .whereEqualTo("authorId", uid)
+                    .snapshots()
+                    .map { snap ->
+                        snap.toObjects(ProjectInitiative::class.java, estimate)
+                            .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+                    }
+                    .catch { error -> logIfActive(error, OperationType.LIST, "projects", uid); throw error }
             )
         }
     }
 
     suspend fun createProject(
         authorName: String,
+        authorPhone: String?,
         sectionId: String,
         title: String,
         description: String,
@@ -870,24 +867,27 @@ class JcbRepository(
         val uid = try { requireUserId() } catch (e: Exception) { return Result.failure(e) }
         return try {
             val ref = db.collection("projects").document()
-            ref.set(
-                mapOf(
-                    "authorId" to uid,
-                    "authorName" to authorName.trim(),
-                    "sectionId" to sectionId.ifBlank { "sec_bdk_centre" },
-                    "title" to title.trim(),
-                    "description" to description.trim(),
-                    "category" to category.name,
-                    "locality" to locality.trim(),
-                    "objectives" to objectives.trim(),
-                    "expectedResults" to expectedResults.trim(),
-                    "needs" to needs.trim(),
-                    "status" to if (submitImmediately) "SOUMIS" else "BROUILLON",
-                    "progressPercent" to 0L,
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
+            val payload = mutableMapOf<String, Any>(
+                "authorId" to uid,
+                "authorName" to authorName.trim(),
+                "sectionId" to sectionId.ifBlank { "sec_bdk_centre" },
+                "title" to title.trim(),
+                "description" to description.trim(),
+                "category" to category.name,
+                "locality" to locality.trim(),
+                "objectives" to objectives.trim(),
+                "expectedResults" to expectedResults.trim(),
+                "needs" to needs.trim(),
+                "status" to if (submitImmediately) "SOUMIS" else "BROUILLON",
+                "progressPercent" to 0L,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            val cleanPhone = authorPhone?.trim().orEmpty()
+            if (cleanPhone.isNotBlank()) {
+                payload["authorPhone"] = cleanPhone.take(30)
+            }
+            ref.set(payload).await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -903,26 +903,54 @@ class JcbRepository(
         progressPercent: Long,
         responsibleName: String?,
         finalReport: String?,
-        actorName: String
+        actorName: String,
+        canAudit: Boolean = false,
+        meetingDate: String? = null,
+        meetingTime: String? = null,
+        meetingLocation: String? = null,
+        meetingNote: String? = null
     ): Result<Unit> {
-        val adminUid = try { requireUserId() } catch (e: Exception) { return Result.failure(e) }
+        val actorUid = try { requireUserId() } catch (e: Exception) { return Result.failure(e) }
         return try {
             val updates = mutableMapOf<String, Any>(
                 "status" to newStatus.name,
                 "progressPercent" to progressPercent.coerceIn(0, 100),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
-            if (!responsibleName.isNullOrBlank()) updates["responsibleName"] = responsibleName.trim()
-            if (!finalReport.isNullOrBlank()) updates["finalReport"] = finalReport.trim()
+            if (!responsibleName.isNullOrBlank()) updates["responsibleName"] = responsibleName.trim().take(120)
+            if (!finalReport.isNullOrBlank()) updates["finalReport"] = finalReport.trim().take(2500)
+            val cleanDate = meetingDate?.trim().orEmpty()
+            if (cleanDate.isNotBlank()) {
+                updates["meetingDate"] = cleanDate.take(40)
+                updates["meetingScheduledBy"] = actorName.trim().take(120)
+                val cleanTime = meetingTime?.trim().orEmpty()
+                if (cleanTime.isNotBlank()) updates["meetingTime"] = cleanTime.take(30)
+                val cleanLoc = meetingLocation?.trim().orEmpty()
+                if (cleanLoc.isNotBlank()) updates["meetingLocation"] = cleanLoc.take(160)
+                val cleanNote = meetingNote?.trim().orEmpty()
+                if (cleanNote.isNotBlank()) updates["meetingNote"] = cleanNote.take(400)
+            }
             db.collection("projects").document(project.id).update(updates).await()
-            logAudit(adminUid, actorName, "UPDATE_PROJECT_STATUS", "projects", project.id, "${project.title} -> ${newStatus.label}")
-            createNotification(
-                title = "Mise à jour de projet",
-                message = "« ${project.title} » passe au statut : ${newStatus.label} (${progressPercent}%).",
-                type = NotificationType.PROJET,
-                targetUserId = project.authorId
-            )
-            syncPublicStats()
+            if (canAudit) {
+                logAudit(
+                    actorUid,
+                    actorName,
+                    if (cleanDate.isNotBlank()) "SCHEDULE_PROJECT_MEETING" else "UPDATE_PROJECT_STATUS",
+                    "projects",
+                    project.id,
+                    "${project.title} -> ${newStatus.label}${if (cleanDate.isNotBlank()) " (RDV $cleanDate)" else ""}"
+                )
+                createNotification(
+                    title = if (cleanDate.isNotBlank()) "Rendez-vous projet fixé" else "Mise à jour de projet",
+                    message = if (cleanDate.isNotBlank())
+                        "« ${project.title} » : RDV le $cleanDate${meetingTime?.takeIf { it.isNotBlank() }?.let { " à $it" }.orEmpty()}${meetingLocation?.takeIf { it.isNotBlank() }?.let { " — $it" }.orEmpty()}."
+                    else
+                        "« ${project.title} » passe au statut : ${newStatus.label} (${progressPercent}%).",
+                    type = NotificationType.PROJET,
+                    targetUserId = project.authorId
+                )
+                syncPublicStats()
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e

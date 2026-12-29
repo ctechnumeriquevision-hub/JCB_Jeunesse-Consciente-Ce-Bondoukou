@@ -11,15 +11,21 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.Campaign
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.Info
@@ -40,6 +46,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -60,6 +67,7 @@ import com.example.ui.theme.JcbEmerald
 import com.example.ui.theme.JcbForestDark
 import com.example.ui.theme.JcbGold
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -68,16 +76,23 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextOverflow
 import com.example.data.AppBranding
 import com.example.data.LogoImageEncoder
+import com.example.data.NewsItem
 import com.example.ui.theme.JcbThemeTokens
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.google.zxing.BarcodeFormat
@@ -275,6 +290,193 @@ fun JcbNewsImage(
                         contentDescription = "Fermer l'image",
                         tint = Color.White
                     )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun JcbAnnouncementCardImage(
+    imageDataUrl: String?,
+    contentDescription: String,
+    modifier: Modifier = Modifier
+) {
+    val clean = imageDataUrl?.trim().orEmpty()
+    if (clean.isBlank()) return
+    val decodedBitmap = remember(clean) {
+        if (clean.startsWith("data:image/")) LogoImageEncoder.decodeDataUrl(clean) else null
+    }
+    if (decodedBitmap == null && !clean.startsWith("https://")) return
+
+    val isLandscape = remember(decodedBitmap) {
+        decodedBitmap != null && decodedBitmap.width >= (decodedBitmap.height * 1.15f)
+    }
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .aspectRatio(16f / 9f)
+            .clip(RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant),
+        contentAlignment = Alignment.Center
+    ) {
+        // Blurred ambient layer fills the 16:9 frame seamlessly even for portrait flyers
+        if (decodedBitmap != null) {
+            Image(
+                bitmap = decodedBitmap.asImageBitmap(),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer { alpha = if (isLandscape) 0f else 0.55f }
+                    .blur(18.dp)
+            )
+            Image(
+                bitmap = decodedBitmap.asImageBitmap(),
+                contentDescription = contentDescription,
+                contentScale = if (isLandscape) ContentScale.Crop else ContentScale.Fit,
+                modifier = Modifier.fillMaxSize()
+            )
+        } else {
+            AsyncImage(
+                model = clean,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer { alpha = 0.45f }
+                    .blur(18.dp)
+            )
+            AsyncImage(
+                model = clean,
+                contentDescription = contentDescription,
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+    }
+}
+
+@Composable
+fun JcbNewsDetailDialog(
+    title: String,
+    categoryLabel: String,
+    authorName: String,
+    content: String,
+    imageDataUrl: String?,
+    isPinned: Boolean,
+    onDismiss: () -> Unit
+) {
+    var visible by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { visible = true }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.65f))
+                .clickable(onClick = onDismiss)
+                .padding(horizontal = 16.dp, vertical = 24.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            AnimatedVisibility(
+                visible = visible,
+                enter = fadeIn(tween(240)) + scaleIn(
+                    initialScale = 0.9f,
+                    animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMediumLow)
+                ) + slideInVertically(initialOffsetY = { it / 12 }, animationSpec = tween(260)),
+                exit = fadeOut(tween(180)) + scaleOut(targetScale = 0.94f, animationSpec = tween(180))
+            ) {
+                Card(
+                    shape = RoundedCornerShape(22.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 680.dp)
+                        .clickable(enabled = false) { }
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .verticalScroll(rememberScrollState())
+                    ) {
+                        Box(modifier = Modifier.fillMaxWidth()) {
+                            if (!imageDataUrl.isNullOrBlank()) {
+                                JcbNewsImage(
+                                    imageDataUrl = imageDataUrl,
+                                    contentDescription = title,
+                                    contentScale = ContentScale.Fit,
+                                    enableFullScreenPreview = true,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            } else {
+                                Spacer(Modifier.height(12.dp))
+                            }
+                            IconButton(
+                                onClick = onDismiss,
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(8.dp)
+                                    .background(Color.Black.copy(alpha = 0.55f), CircleShape)
+                            ) {
+                                Icon(
+                                    Icons.Outlined.Close,
+                                    contentDescription = "Fermer l'annonce",
+                                    tint = Color.White
+                                )
+                            }
+                        }
+                        Column(
+                            modifier = Modifier.padding(20.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                JcbStatusBadge(
+                                    label = categoryLabel,
+                                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                                if (isPinned) {
+                                    JcbStatusBadge(
+                                        label = "À la une",
+                                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                                    )
+                                }
+                            }
+                            Text(
+                                text = title,
+                                style = MaterialTheme.typography.headlineSmall,
+                                color = JcbThemeTokens.extended.headingColor
+                            )
+                            Text(
+                                text = "Publié par $authorName",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                            Text(
+                                text = content,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Spacer(Modifier.height(6.dp))
+                            Button(
+                                onClick = onDismiss,
+                                shape = RoundedCornerShape(999.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("Fermer")
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -661,3 +863,143 @@ private fun ReceiptRow(label: String, value: String) {
         Text(value, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onPrimaryContainer)
     }
 }
+
+@Composable
+fun JcbAnnouncementSlideBar(
+    items: List<NewsItem>,
+    onSelectNews: (NewsItem) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    if (items.isEmpty()) return
+    var currentIndex by remember(items.size) { mutableIntStateOf(0) }
+    var slideDirection by remember { mutableIntStateOf(1) } // 1 = forward, -1 = backward
+    val safeIndex = currentIndex.coerceIn(0, items.lastIndex)
+
+    LaunchedEffect(items.size, safeIndex) {
+        if (items.size > 1) {
+            delay(4500L)
+            slideDirection = 1
+            currentIndex = (safeIndex + 1) % items.size
+        }
+    }
+
+    val currentItem = items[safeIndex]
+    val badgeText = if (currentItem.pinned) "À LA UNE" else currentItem.categoryEnum.label.uppercase()
+
+    Surface(
+        color = Color(0xFF052C1A),
+        contentColor = Color.White,
+        shadowElevation = 4.dp,
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("announcement_slide_bar")
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .clickable { onSelectNews(currentItem) }
+                    .padding(start = 10.dp, end = if (items.size > 1) 0.dp else 12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Surface(
+                    color = JcbGold,
+                    contentColor = JcbForestDark,
+                    shape = RoundedCornerShape(999.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Campaign,
+                            contentDescription = null,
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Text(
+                            text = badgeText,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1
+                        )
+                    }
+                }
+
+                Spacer(Modifier.width(8.dp))
+
+                AnimatedContent(
+                    targetState = currentItem,
+                    transitionSpec = {
+                        val dir = if (slideDirection >= 0) 1 else -1
+                        (slideInHorizontally(animationSpec = tween(380)) { fullWidth -> dir * fullWidth } + fadeIn(tween(260)))
+                            .togetherWith(
+                                slideOutHorizontally(animationSpec = tween(380)) { fullWidth -> -dir * fullWidth } + fadeOut(tween(220))
+                            )
+                    },
+                    label = "announcement_slide",
+                    modifier = Modifier.weight(1f)
+                ) { item ->
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 6.dp)
+                    ) {
+                        Text(
+                            text = item.title,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                if (items.size > 1) {
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        text = "${safeIndex + 1}/${items.size}",
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
+                        color = JcbGold.copy(alpha = 0.92f)
+                    )
+                    IconButton(
+                        onClick = {
+                            slideDirection = -1
+                            currentIndex = (safeIndex - 1 + items.size) % items.size
+                        },
+                        modifier = Modifier.testTag("announcement_slide_prev")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowLeft,
+                            contentDescription = "Annonce précédente",
+                            tint = Color.White.copy(alpha = 0.9f),
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    IconButton(
+                        onClick = {
+                            slideDirection = 1
+                            currentIndex = (safeIndex + 1) % items.size
+                        },
+                        modifier = Modifier.testTag("announcement_slide_next")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                            contentDescription = "Annonce suivante",
+                            tint = Color.White.copy(alpha = 0.9f),
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(1.dp)
+                    .background(JcbGold.copy(alpha = 0.45f))
+            )
+        }
+    }
+}
+

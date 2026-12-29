@@ -4,13 +4,39 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>JCB Bondoukou — Portail Officiel Synchronisé</title>
+  <meta name="theme-color" content="#073A23" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="JCB Bondoukou" />
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="icon" href="./assets/favicon.ico" sizes="any" />
+  <link rel="shortcut icon" href="./assets/favicon.ico" />
+  <link rel="icon" type="image/png" sizes="32x32" href="./assets/favicon-32.png" />
+  <link rel="icon" type="image/png" sizes="16x16" href="./assets/favicon-16.png" />
+  <link rel="icon" type="image/png" sizes="192x192" href="./assets/icon-192.png" />
+  <link rel="apple-touch-icon" sizes="180x180" href="./assets/apple-touch-icon.png" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Playfair+Display:wght@600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./styles.css?v=20261229g" />
+  <link rel="stylesheet" href="./styles.css?v=20261229i" />
 </head>
 <body data-assets="./assets">
-  <header class="app-header">
+  <div class="top-chrome" id="topChrome">
+    <div class="ticker-bar hidden" id="announcementSlideBar" role="region" aria-label="Annonces officielles défilantes">
+      <div class="ticker-inner">
+        <span class="ticker-badge" id="tickerBadge">📢 ANNONCE</span>
+        <button type="button" class="ticker-viewport" id="tickerViewport" aria-live="polite">
+          <span class="ticker-text" id="tickerText"></span>
+        </button>
+        <span class="ticker-counter mono hidden" id="tickerCounter"></span>
+        <div class="ticker-controls hidden" id="tickerControls">
+          <button type="button" class="ticker-arrow" id="tickerPrevBtn" aria-label="Annonce précédente">‹</button>
+          <button type="button" class="ticker-arrow" id="tickerNextBtn" aria-label="Annonce suivante">›</button>
+        </div>
+      </div>
+    </div>
+    <header class="app-header">
     <div class="header-inner">
       <div class="brand" id="brandHomeBtn" role="button" tabindex="0" aria-label="Accueil JCB Bondoukou">
         <div class="logo-ring" id="headerLogoRing"></div>
@@ -33,7 +59,8 @@
         <button class="btn btn-gold" id="headerAuthBtn">Connexion</button>
       </div>
     </div>
-  </header>
+    </header>
+  </div>
 
   <main class="container" id="mainView">
     <div class="card">Chargement du portail JCB Bondoukou…</div>
@@ -47,8 +74,43 @@
     <button data-tab="profile"><span>👤</span><span>Profil</span></button>
   </nav>
 
+  <footer class="site-footer" id="siteFooter">
+    <div class="footer-inner">
+      <div class="footer-brand">
+        <div class="logo-ring" id="footerLogoRing"></div>
+        <div>
+          <h4>JCB — Jeunesse Consciente de Bondoukou</h4>
+          <div class="footer-motto">« La jeunesse en maturité »</div>
+          <p style="margin-top:8px;font-size:0.84rem;color:rgba(243,250,246,0.78);">
+            Portail officiel synchronisé avec l'application mobile Android.
+          </p>
+        </div>
+      </div>
+      <div class="footer-col">
+        <h5>Navigation</h5>
+        <ul class="footer-links">
+          <li><button type="button" data-tab="home">Accueil</button></li>
+          <li data-footer-restricted="1" class="hidden"><button type="button" data-tab="hub">Vie JCB</button></li>
+          <li data-footer-restricted="1" class="hidden"><button type="button" data-tab="projects">Projets</button></li>
+          <li><button type="button" data-tab="dues">Cotisations</button></li>
+          <li><button type="button" data-tab="profile">Profil</button></li>
+        </ul>
+      </div>
+      <div class="footer-col">
+        <h5>Siège social & Contacts</h5>
+        <p>Bondoukou, quartier Zanzan résidentiel<br />non loin de l'hôtel Mont Blanc</p>
+        <p>11BP 1737 ABJ 11</p>
+        <p>CEL : 04121480 / 07709956 / 57386200</p>
+      </div>
+    </div>
+    <div class="footer-bottom">
+      <span>© 2026 Jeunesse Consciente de Bondoukou (JCB) — Tous droits réservés.</span>
+      <button type="button" class="btn btn-gold hidden" id="pwaInstallBtn" style="min-height:38px;padding:6px 14px;font-size:0.82rem;">Installer l'application web</button>
+    </div>
+  </footer>
+
   <div class="toast hidden" id="toast" role="status" aria-live="polite"></div>
 
-  <script type="module" src="./app.js?v=20261229g"></script>
+  <script type="module" src="./app.js?v=20261229i"></script>
 </body>
 </html>

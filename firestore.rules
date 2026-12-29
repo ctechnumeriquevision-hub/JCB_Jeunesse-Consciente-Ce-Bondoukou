@@ -34,6 +34,15 @@ service cloud.firestore {
     function isCommOfficer() {
       return hasActiveRole(['COMMUNICATION_OFFICER']);
     }
+    function isExecutiveBoard() {
+      return isAdmin() || hasActiveRole([
+        'PRESIDENT', 'VICE_PRESIDENT',
+        'SECRETARY_GENERAL', 'DEPUTY_SECRETARY_GENERAL',
+        'TREASURER', 'DEPUTY_TREASURER',
+        'CONTROL_COMMITTEE', 'STATUTORY_AUDITOR', 'ADVISOR',
+        'SUPER_ADMIN'
+      ]);
+    }
     function isOptString(data, key, maxLen) {
       return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
     }
@@ -168,6 +177,7 @@ service cloud.firestore {
     function isValidProject(data) {
       return data.authorId is string && data.authorId.size() >= 1 && data.authorId.size() <= 128 &&
         data.authorName is string && data.authorName.size() >= 2 && data.authorName.size() <= 160 &&
+        isOptString(data, 'authorPhone', 30) &&
         data.sectionId is string && data.sectionId.size() >= 1 && data.sectionId.size() <= 64 &&
         data.title is string && data.title.size() >= 3 && data.title.size() <= 160 &&
         data.description is string && data.description.size() >= 5 && data.description.size() <= 2000 &&
@@ -180,6 +190,11 @@ service cloud.firestore {
         isOptString(data, 'responsibleName', 120) &&
         data.progressPercent is int && data.progressPercent >= 0 && data.progressPercent <= 100 &&
         isOptString(data, 'finalReport', 2500) &&
+        isOptString(data, 'meetingDate', 40) &&
+        isOptString(data, 'meetingTime', 30) &&
+        isOptString(data, 'meetingLocation', 160) &&
+        isOptString(data, 'meetingNote', 400) &&
+        isOptString(data, 'meetingScheduledBy', 120) &&
         isValidTimestampBound(data.createdAt) &&
         isValidTimestampBound(data.updatedAt);
     }
@@ -422,31 +437,38 @@ service cloud.firestore {
     match /projects/{projectId} {
       allow get: if isValidId(projectId) && isSignedIn() && (
         existing().authorId == request.auth.uid ||
-        existing().status in ['APPROUVE', 'EN_COURS', 'TERMINE'] ||
-        isAdmin()
+        isExecutiveBoard()
       );
       allow list: if isSignedIn() && (
         resource.data.authorId == request.auth.uid ||
-        resource.data.status in ['APPROUVE', 'EN_COURS', 'TERMINE'] ||
-        isAdmin()
+        isExecutiveBoard()
       );
       allow create: if isValidId(projectId) && isSignedIn() && isValidProject(incoming()) &&
         incoming().keys().hasAll(['authorId', 'authorName', 'sectionId', 'title', 'description', 'category', 'locality', 'objectives', 'expectedResults', 'needs', 'status', 'progressPercent', 'createdAt', 'updatedAt']) &&
-        incoming().keys().hasOnly(['authorId', 'authorName', 'sectionId', 'title', 'description', 'category', 'locality', 'objectives', 'expectedResults', 'needs', 'status', 'responsibleName', 'progressPercent', 'finalReport', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['authorId', 'authorName', 'authorPhone', 'sectionId', 'title', 'description', 'category', 'locality', 'objectives', 'expectedResults', 'needs', 'status', 'responsibleName', 'progressPercent', 'finalReport', 'meetingDate', 'meetingTime', 'meetingLocation', 'meetingNote', 'meetingScheduledBy', 'createdAt', 'updatedAt']) &&
         (
-          isAdmin() ||
-          (incoming().authorId == request.auth.uid && incoming().status in ['BROUILLON', 'SOUMIS'] && incoming().progressPercent == 0)
+          isExecutiveBoard() ||
+          (
+            incoming().authorId == request.auth.uid &&
+            incoming().status in ['BROUILLON', 'SOUMIS'] &&
+            incoming().progressPercent == 0 &&
+            !('meetingDate' in incoming()) &&
+            !('meetingTime' in incoming()) &&
+            !('meetingLocation' in incoming()) &&
+            !('meetingNote' in incoming()) &&
+            !('meetingScheduledBy' in incoming())
+          )
         );
       allow update: if isValidId(projectId) && isSignedIn() && isValidProject(incoming()) &&
         incoming().authorId == existing().authorId &&
         incoming().createdAt == existing().createdAt &&
         (
-          isAdmin() ||
+          isExecutiveBoard() ||
           (
             existing().authorId == request.auth.uid &&
             existing().status in ['BROUILLON', 'SOUMIS'] &&
             incoming().status in ['BROUILLON', 'SOUMIS'] &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'category', 'locality', 'objectives', 'expectedResults', 'needs', 'status', 'updatedAt'])
+            incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'category', 'locality', 'objectives', 'expectedResults', 'needs', 'authorPhone', 'status', 'updatedAt'])
           )
         );
       allow delete: if isValidId(projectId) && (
@@ -455,13 +477,17 @@ service cloud.firestore {
       );
 
       match /comments/{commentId} {
-        allow get: if isValidId(commentId) && isSignedIn();
-        allow list: if isSignedIn();
-        allow create: if isValidId(commentId) && isSignedIn() && isValidProjectComment(incoming()) &&
+        function canAccessParentProject() {
+          return isExecutiveBoard() ||
+            get(/databases/$(database)/documents/projects/$(projectId)).data.authorId == request.auth.uid;
+        }
+        allow get: if isValidId(commentId) && isSignedIn() && canAccessParentProject();
+        allow list: if isSignedIn() && canAccessParentProject();
+        allow create: if isValidId(commentId) && isSignedIn() && canAccessParentProject() && isValidProjectComment(incoming()) &&
           incoming().authorId == request.auth.uid &&
           incoming().keys().hasAll(['authorId', 'authorName', 'text', 'createdAt']) &&
           incoming().keys().hasOnly(['authorId', 'authorName', 'text', 'createdAt']);
-        allow delete: if isValidId(commentId) && (isAdmin() || existing().authorId == request.auth.uid);
+        allow delete: if isValidId(commentId) && (isExecutiveBoard() || existing().authorId == request.auth.uid);
       }
     }
 
