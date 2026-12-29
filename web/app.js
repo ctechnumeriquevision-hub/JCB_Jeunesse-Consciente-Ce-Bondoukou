@@ -241,7 +241,7 @@ function clearPrivateListeners() {
 
 async function checkIsAdmin(user) {
   if (!user) return false;
-  if (user.email === ADMIN_EMAIL && user.emailVerified) return true;
+  if ((user.email || "").toLowerCase() === ADMIN_EMAIL.toLowerCase() && user.emailVerified) return true;
   try {
     const s = await getDoc(doc(db, "admins", user.uid));
     return s.exists();
@@ -402,6 +402,11 @@ onAuthStateChanged(auth, async (user) => {
     if (state.tab === "admin") state.tab = "home";
   }
   renderLogoInto(document.getElementById("headerLogoRing"), null, false);
+  if (window.location.hash === "#admin") {
+    history.replaceState(null, "", window.location.pathname + window.location.search);
+    openAdminConsole();
+    return;
+  }
   render();
 });
 
@@ -420,32 +425,36 @@ async function openAdminConsole() {
     openAuthPortal("login");
     return;
   }
-  if (!state.isAdmin) {
-    try {
-      await state.user.reload();
-      state.isAdmin = await checkIsAdmin(state.user);
-      if (state.isAdmin) {
-        attachPrivateListeners(state.user, true);
-      }
-    } catch {}
+  try {
+    await state.user.reload();
+    await state.user.getIdToken(true);
+    state.isAdmin = await checkIsAdmin(state.user);
+    if (state.isAdmin) {
+      attachPrivateListeners(state.user, true);
+    }
+  } catch (err) {
+    console.warn("Admin refresh error:", err);
   }
   if (!state.isAdmin) {
-    if (state.user.email === ADMIN_EMAIL && !state.user.emailVerified) {
-      showToast("E-mail administrateur non vérifié. Validez le lien reçu par mail puis actualisez dans Profil.");
+    if ((state.user.email || "").toLowerCase() === ADMIN_EMAIL.toLowerCase() && !state.user.emailVerified) {
+      showToast("E-mail administrateur non vérifié. Cliquez sur le lien reçu par e-mail puis appuyez sur « J'ai vérifié mon e-mail ».");
       setTab("profile");
       return;
     }
     showToast("Accès réservé aux administrateurs vérifiés.");
     return;
   }
-  setTab(state.tab === "admin" ? "home" : "admin");
-  showToast(state.tab === "admin" ? "Console administrateur ouverte." : "Console administrateur fermée.");
+  const next = state.tab === "admin" ? "home" : "admin";
+  setTab(next);
+  window.scrollTo({ top: 0, behavior: "smooth" });
+  showToast(next === "admin" ? "Console administrateur ouverte." : "Console administrateur fermée.");
 }
 
-// Reliable hidden Admin shortcuts compatible with French AZERTY, QWERTY, and Mac keyboards:
-//   - Alt + Shift + J  (recommended: avoids Windows AltGr/Ctrl+Alt conflicts)
-//   - Ctrl + Alt + A   (legacy shortcut, supports AZERTY KeyQ/KeyA)
-//   - 5 rapid clicks/taps on the JCB logo in the header (works on phones & tablets)
+// Reliable hidden Admin triggers (zero visible Admin button on Web):
+//   - Alt + Shift + J  (AZERTY/QWERTY/Mac safe)
+//   - Ctrl + Alt + A   (supports AZERTY KeyQ/KeyA)
+//   - 5 rapid clicks/taps on the JCB logo in the header
+//   - Direct URL hash: .../#admin
 // Firestore rules remain the real server-side access barrier.
 window.addEventListener("keydown", (e) => {
   const key = (e.key || "").toLowerCase();
@@ -458,18 +467,27 @@ window.addEventListener("keydown", (e) => {
   openAdminConsole();
 }, true);
 
+window.addEventListener("hashchange", () => {
+  if (window.location.hash === "#admin") {
+    history.replaceState(null, "", window.location.pathname + window.location.search);
+    openAdminConsole();
+  }
+});
+
 let logoTapCount = 0;
 let logoTapTimer = null;
 document.getElementById("headerLogoRing").addEventListener("click", (e) => {
+  e.stopPropagation();
   logoTapCount += 1;
   clearTimeout(logoTapTimer);
   if (logoTapCount >= 5) {
-    e.stopPropagation();
     logoTapCount = 0;
     openAdminConsole();
     return;
   }
-  logoTapTimer = setTimeout(() => { logoTapCount = 0; }, 1600);
+  logoTapTimer = setTimeout(() => {
+    logoTapCount = 0;
+  }, 1800);
 });
 
 document.getElementById("brandHomeBtn").addEventListener("click", () => setTab("home"));
@@ -1232,9 +1250,10 @@ function render() {
     refreshBtn.addEventListener("click", async () => {
       try {
         await state.user.reload();
+        await state.user.getIdToken(true);
         state.isAdmin = await checkIsAdmin(state.user);
         attachPrivateListeners(state.user, state.isAdmin);
-        showToast(state.user.emailVerified ? "E-mail vérifié !" : "E-mail pas encore vérifié.");
+        showToast(state.user.emailVerified ? "E-mail vérifié ! Accès actualisés." : "E-mail pas encore vérifié.");
         render();
       } catch (err) {
         showToast(formatAuthError(err));
@@ -1354,51 +1373,64 @@ function render() {
     });
   }
 
+  function showActionErr(label, err) {
+    console.warn(`Admin action error (${label}):`, err);
+    showToast(`Erreur (${label}) : ${err?.code || err?.message || "action refusée"}`);
+  }
+
   // Admin contribution confirm/reject
   main.querySelectorAll("[data-contrib-confirm]").forEach((b) => {
     b.addEventListener("click", async () => {
-      const id = b.dataset.contribConfirm;
-      await updateDoc(doc(db, "contributions", id), {
-        status: "CONFIRMED",
-        confirmedBy: state.user.displayName || "Trésorerie JCB",
-        receiptCode: `JCB-${id.slice(-5).toUpperCase()}`,
-        updatedAt: serverTimestamp(),
-      });
-      showToast("Cotisation confirmée.");
+      try {
+        const id = b.dataset.contribConfirm;
+        await updateDoc(doc(db, "contributions", id), {
+          status: "CONFIRMED",
+          confirmedBy: state.user.displayName || "Trésorerie JCB",
+          receiptCode: `JCB-${id.slice(-5).toUpperCase()}`,
+          updatedAt: serverTimestamp(),
+        });
+        showToast("Cotisation confirmée.");
+      } catch (err) { showActionErr("cotisation", err); }
     });
   });
   main.querySelectorAll("[data-contrib-reject]").forEach((b) => {
     b.addEventListener("click", async () => {
-      await updateDoc(doc(db, "contributions", b.dataset.contribReject), {
-        status: "REJECTED",
-        confirmedBy: state.user.displayName || "Trésorerie JCB",
-        updatedAt: serverTimestamp(),
-      });
-      showToast("Cotisation refusée.");
+      try {
+        await updateDoc(doc(db, "contributions", b.dataset.contribReject), {
+          status: "REJECTED",
+          confirmedBy: state.user.displayName || "Trésorerie JCB",
+          updatedAt: serverTimestamp(),
+        });
+        showToast("Cotisation refusée.");
+      } catch (err) { showActionErr("cotisation", err); }
     });
   });
 
   // Admin membership requests
   main.querySelectorAll("[data-req-approve]").forEach((b) => {
     b.addEventListener("click", async () => {
-      const uid = b.dataset.reqApprove;
-      const num = `JCB-BDK-${new Date().getFullYear()}-${uid.slice(0, 4).toUpperCase()}`;
-      const batch = writeBatch(db);
-      batch.update(doc(db, "users", uid), { status: "ACTIVE", memberNumber: num, updatedAt: serverTimestamp() });
-      batch.update(doc(db, "membership_requests", uid), { status: "APPROVED", assignedMemberNumber: num, reviewedBy: state.user.uid, updatedAt: serverTimestamp() });
-      await batch.commit();
-      await syncPublicStats();
-      showToast(`Adhésion validée (${num}).`);
+      try {
+        const uid = b.dataset.reqApprove;
+        const num = `JCB-BDK-${new Date().getFullYear()}-${uid.slice(0, 4).toUpperCase()}`;
+        const batch = writeBatch(db);
+        batch.update(doc(db, "users", uid), { status: "ACTIVE", memberNumber: num, updatedAt: serverTimestamp() });
+        batch.update(doc(db, "membership_requests", uid), { status: "APPROVED", assignedMemberNumber: num, reviewedBy: state.user.uid, updatedAt: serverTimestamp() });
+        await batch.commit();
+        await syncPublicStats();
+        showToast(`Adhésion validée (${num}).`);
+      } catch (err) { showActionErr("adhésion", err); }
     });
   });
   main.querySelectorAll("[data-req-reject]").forEach((b) => {
     b.addEventListener("click", async () => {
-      const uid = b.dataset.reqReject;
-      const batch = writeBatch(db);
-      batch.update(doc(db, "users", uid), { status: "REJECTED", updatedAt: serverTimestamp() });
-      batch.update(doc(db, "membership_requests", uid), { status: "REJECTED", reviewedBy: state.user.uid, updatedAt: serverTimestamp() });
-      await batch.commit();
-      showToast("Demande refusée.");
+      try {
+        const uid = b.dataset.reqReject;
+        const batch = writeBatch(db);
+        batch.update(doc(db, "users", uid), { status: "REJECTED", updatedAt: serverTimestamp() });
+        batch.update(doc(db, "membership_requests", uid), { status: "REJECTED", reviewedBy: state.user.uid, updatedAt: serverTimestamp() });
+        await batch.commit();
+        showToast("Demande refusée.");
+      } catch (err) { showActionErr("adhésion", err); }
     });
   });
 
@@ -1430,32 +1462,41 @@ function render() {
   if (applyBtn) {
     applyBtn.addEventListener("click", async () => {
       if (!state.pendingLogoDataUrl) return;
-      const ver = (state.branding?.logoVersion ?? 0) + 1;
-      const payload = {
-        logoDataUrl: state.pendingLogoDataUrl,
-        logoVersion: ver,
-        updatedBy: state.user.displayName || "Admin JCB",
-        updatedAt: serverTimestamp(),
-      };
-      if (state.branding?.webPortalUrl) payload.webPortalUrl = state.branding.webPortalUrl;
-      await setDoc(doc(db, "public_config", "branding"), payload);
-      state.pendingLogoDataUrl = null;
-      showToast("Logo mis à jour sur Android et Web !");
+      try {
+        applyBtn.disabled = true;
+        const ver = (state.branding?.logoVersion ?? 0) + 1;
+        const payload = {
+          logoDataUrl: state.pendingLogoDataUrl,
+          logoVersion: ver,
+          updatedBy: state.user.displayName || "Admin JCB",
+          updatedAt: serverTimestamp(),
+        };
+        if (state.branding?.webPortalUrl) payload.webPortalUrl = state.branding.webPortalUrl;
+        await setDoc(doc(db, "public_config", "branding"), payload);
+        state.pendingLogoDataUrl = null;
+        showToast("Logo mis à jour sur Android et Web !");
+        render();
+      } catch (err) {
+        applyBtn.disabled = false;
+        showActionErr("logo", err);
+      }
     });
   }
   const resetBtn = document.getElementById("resetLogoBtn");
   if (resetBtn) {
     resetBtn.addEventListener("click", async () => {
-      const ver = (state.branding?.logoVersion ?? 0) + 1;
-      const payload = {
-        logoVersion: ver,
-        updatedBy: state.user.displayName || "Admin JCB",
-        updatedAt: serverTimestamp(),
-      };
-      if (state.branding?.webPortalUrl) payload.webPortalUrl = state.branding.webPortalUrl;
-      await setDoc(doc(db, "public_config", "branding"), payload);
-      state.pendingLogoDataUrl = null;
-      showToast("Emblème officiel restauré.");
+      try {
+        const ver = (state.branding?.logoVersion ?? 0) + 1;
+        const payload = {
+          logoVersion: ver,
+          updatedBy: state.user.displayName || "Admin JCB",
+          updatedAt: serverTimestamp(),
+        };
+        if (state.branding?.webPortalUrl) payload.webPortalUrl = state.branding.webPortalUrl;
+        await setDoc(doc(db, "public_config", "branding"), payload);
+        state.pendingLogoDataUrl = null;
+        showToast("Emblème officiel restauré.");
+      } catch (err) { showActionErr("logo", err); }
     });
   }
   const saveWebUrlBtn = document.getElementById("saveWebUrlBtn");
@@ -1463,15 +1504,17 @@ function render() {
     saveWebUrlBtn.addEventListener("click", async () => {
       const val = document.getElementById("webPortalUrlInput").value.trim();
       if (val && !val.startsWith("https://")) return showToast("L'URL doit commencer par https://");
-      const payload = {
-        logoVersion: state.branding?.logoVersion ?? 0,
-        updatedBy: state.user.displayName || "Admin JCB",
-        updatedAt: serverTimestamp(),
-      };
-      if (state.branding?.logoDataUrl) payload.logoDataUrl = state.branding.logoDataUrl;
-      if (val) payload.webPortalUrl = val;
-      await setDoc(doc(db, "public_config", "branding"), payload);
-      showToast("URL du portail web enregistrée.");
+      try {
+        const payload = {
+          logoVersion: state.branding?.logoVersion ?? 0,
+          updatedBy: state.user.displayName || "Admin JCB",
+          updatedAt: serverTimestamp(),
+        };
+        if (state.branding?.logoDataUrl) payload.logoDataUrl = state.branding.logoDataUrl;
+        if (val) payload.webPortalUrl = val;
+        await setDoc(doc(db, "public_config", "branding"), payload);
+        showToast("URL du portail web enregistrée.");
+      } catch (err) { showActionErr("url web", err); }
     });
   }
 
@@ -1488,12 +1531,14 @@ function render() {
   }
   main.querySelectorAll("[data-msave]").forEach((btn) => {
     btn.addEventListener("click", async () => {
-      const uid = btn.dataset.msave;
-      const status = main.querySelector(`[data-mstatus="${uid}"]`).value;
-      const role = main.querySelector(`[data-mrole="${uid}"]`).value;
-      await updateDoc(doc(db, "users", uid), { status, role, updatedAt: serverTimestamp() });
-      await syncPublicStats();
-      showToast("Profil membre mis à jour.");
+      try {
+        const uid = btn.dataset.msave;
+        const status = main.querySelector(`[data-mstatus="${uid}"]`).value;
+        const role = main.querySelector(`[data-mrole="${uid}"]`).value;
+        await updateDoc(doc(db, "users", uid), { status, role, updatedAt: serverTimestamp() });
+        await syncPublicStats();
+        showToast("Profil membre mis à jour.");
+      } catch (err) { showActionErr("membre", err); }
     });
   });
 
@@ -1502,19 +1547,21 @@ function render() {
   if (boardForm) {
     boardForm.addEventListener("submit", async (e) => {
       e.preventDefault();
-      const fd = new FormData(boardForm);
-      await addDoc(collection(db, "executive_board"), {
-        fullName: String(fd.get("fullName")).trim(),
-        position: String(fd.get("position")).trim(),
-        commission: String(fd.get("commission") || "").trim(),
-        mandatePeriod: String(fd.get("mandatePeriod") || "2025-2027").trim(),
-        bio: String(fd.get("bio") || "").trim(),
-        orderIndex: state.board.length + 1,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-      boardForm.reset();
-      showToast("Membre ajouté au Bureau Exécutif.");
+      try {
+        const fd = new FormData(boardForm);
+        await addDoc(collection(db, "executive_board"), {
+          fullName: String(fd.get("fullName")).trim(),
+          position: String(fd.get("position")).trim(),
+          commission: String(fd.get("commission") || "").trim(),
+          mandatePeriod: String(fd.get("mandatePeriod") || "2025-2027").trim(),
+          bio: String(fd.get("bio") || "").trim(),
+          orderIndex: state.board.length + 1,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        boardForm.reset();
+        showToast("Membre ajouté au Bureau Exécutif.");
+      } catch (err) { showActionErr("bureau", err); }
     });
   }
 }
