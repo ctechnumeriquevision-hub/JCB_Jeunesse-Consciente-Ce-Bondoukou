@@ -21,6 +21,7 @@ import {
   updateDoc,
   addDoc,
   deleteDoc,
+  deleteField,
   query,
   where,
   onSnapshot,
@@ -36,7 +37,7 @@ import {
   STATUTES_ARTICLES,
   BYLAWS_ARTICLES,
   SANCTIONS_TABLE,
-} from "./statuts.js?v=20261229e";
+} from "./statuts.js?v=20261229g";
 
 // Exact same Firebase project & named Firestore database as the Android application
 const FIREBASE_CONFIG = {
@@ -276,6 +277,30 @@ function canModerateNews() {
 function isCommOfficer() {
   if (!state.profile || state.profile.status !== "ACTIVE") return false;
   return state.profile.role === "COMMUNICATION_OFFICER";
+}
+
+function hasAssignedRole() {
+  if (state.isAdmin) return true;
+  if (!state.profile || state.profile.status !== "ACTIVE") return false;
+  return Boolean(state.profile.role && state.profile.role !== "MEMBER");
+}
+
+function syncNavVisibility() {
+  const full = hasAssignedRole();
+  const restricted = new Set(["hub", "projects"]);
+  if (!full && restricted.has(state.tab)) {
+    state.tab = "home";
+  }
+  document.querySelectorAll("#desktopNav [data-tab], #bottomNav [data-tab]").forEach((btn) => {
+    const t = btn.dataset.tab;
+    const hide = restricted.has(t) && !full;
+    btn.classList.toggle("hidden", hide);
+    btn.classList.toggle("active", t === state.tab);
+  });
+  const bottomNav = document.getElementById("bottomNav");
+  if (bottomNav) {
+    bottomNav.dataset.cols = full ? "5" : "3";
+  }
 }
 
 function getNewsStatus(item) {
@@ -607,10 +632,13 @@ document.querySelectorAll("[data-tab]").forEach((btn) => {
 });
 
 function setTab(tab) {
-  state.tab = tab;
-  document.querySelectorAll("[data-tab]").forEach((b) => {
-    b.classList.toggle("active", b.dataset.tab === tab);
-  });
+  if ((tab === "hub" || tab === "projects") && !hasAssignedRole()) {
+    state.tab = "home";
+    showToast("Cet espace est réservé aux membres ayant un rôle attribué par le Bureau.");
+  } else {
+    state.tab = tab;
+  }
+  syncNavVisibility();
   render();
 }
 
@@ -695,24 +723,82 @@ async function compressAnnouncementImage(file) {
   });
 }
 
-function renderNewsBannerHtml(url, alt) {
+function renderNewsBannerHtml(url, alt, { zoomable = true } = {}) {
   if (!isSafeLogoUrl(url)) return "";
-  return `<img class="news-banner-img" src="${esc(url)}" alt="${esc(alt || "Illustration d'annonce")}" loading="lazy" />`;
+  const safeAlt = esc(alt || "Illustration d'annonce");
+  if (!zoomable) {
+    return `<div class="news-media-frame"><img class="news-banner-img" src="${esc(url)}" alt="${safeAlt}" loading="lazy" /></div>`;
+  }
+  return `
+    <div class="news-media-frame zoomable" role="button" tabindex="0" aria-label="Agrandir l'image : ${safeAlt}" data-zoom-img="${esc(url)}" data-zoom-alt="${safeAlt}">
+      <img class="news-banner-img" src="${esc(url)}" alt="${safeAlt}" loading="lazy" />
+      <span class="news-zoom-hint" aria-hidden="true">🔍 Agrandir</span>
+    </div>
+  `;
+}
+
+function ensureImageLightbox() {
+  let lb = document.getElementById("imgLightbox");
+  if (lb) return lb;
+  lb = document.createElement("div");
+  lb.id = "imgLightbox";
+  lb.className = "img-lightbox hidden";
+  lb.setAttribute("role", "dialog");
+  lb.setAttribute("aria-modal", "true");
+  lb.setAttribute("aria-label", "Aperçu de l'image en plein écran");
+  lb.innerHTML = `
+    <button type="button" class="img-lightbox-close" id="imgLightboxClose" aria-label="Fermer l'aperçu">✕</button>
+    <img id="imgLightboxImg" alt="Aperçu plein écran" />
+    <div class="img-lightbox-caption" id="imgLightboxCaption"></div>
+  `;
+  document.body.appendChild(lb);
+  const close = () => lb.classList.add("hidden");
+  lb.addEventListener("click", (e) => {
+    if (e.target === lb) close();
+  });
+  lb.querySelector("#imgLightboxClose").addEventListener("click", close);
+  window.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && !lb.classList.contains("hidden")) close();
+  });
+  return lb;
+}
+
+function openImageLightbox(url, alt) {
+  if (!isSafeLogoUrl(url)) return;
+  const lb = ensureImageLightbox();
+  const img = lb.querySelector("#imgLightboxImg");
+  const cap = lb.querySelector("#imgLightboxCaption");
+  img.src = url;
+  img.alt = alt || "Aperçu de l'image";
+  cap.textContent = alt || "";
+  cap.classList.toggle("hidden", !alt);
+  lb.classList.remove("hidden");
 }
 
 function renderNewsPublisherCard({ idPrefix = "adminNews", isMod = true } = {}) {
   const editing = state.editingNewsId ? state.news.find((n) => n.id === state.editingNewsId) : null;
   const previewUrl = state.pendingNewsImageUrl !== null ? state.pendingNewsImageUrl : (editing?.imageDataUrl || null);
+  const editingPublished = Boolean(editing && getNewsStatus(editing) === "PUBLISHED");
+  const cardTitle = editing
+    ? (isMod ? "Modifier l'annonce publiée" : "Modifier & renvoyer l'annonce au SG")
+    : (isMod ? "Publier une annonce à l'accueil" : "Proposer une annonce (validation SG)");
+  const submitLabel = editing
+    ? (isMod ? "Enregistrer les modifications" : "Renvoyer au SG")
+    : (isMod ? "Publier à l'accueil" : "Envoyer au SG pour validation");
   return `
     <div class="card stack">
-      <h3>${editing ? "Corriger & renvoyer l'annonce au SG" : isMod ? "Publier une annonce à l'accueil" : "Proposer une annonce (validation SG)"}</h3>
+      <h3>${cardTitle}</h3>
       <p class="muted">
         ${isMod
-          ? "Espace réservé au Secrétaire Général (SG) et à l'Administrateur. Ajoutez une image, un titre et le texte de l'événement pour publier directement à l'accueil."
+          ? "Espace réservé au Secrétaire Général (SG) et à l'Administrateur. Vous pouvez publier et modifier n'importe quelle annonce (image, titre, texte, épinglage) à tout moment."
           : "En tant que Chargé de Communication, vos annonces sont transmises au Secrétaire Général (statut « En attente ») qui peut les accepter, les signaler ou les refuser."}
       </p>
+      ${editing && !isMod && editingPublished ? `
+        <div class="news-review-note">
+          Cette annonce est actuellement publiée. En enregistrant vos modifications, elle repassera <strong>En attente</strong> pour une nouvelle validation du Secrétaire Général.
+        </div>` : ""}
       <form id="${idPrefix}Form" class="stack" data-editing-news="${esc(editing?.id || "")}">
-        ${previewUrl ? renderNewsBannerHtml(previewUrl, "Aperçu de l'image d'annonce") : ""}
+        ${previewUrl ? renderNewsBannerHtml(previewUrl, "Aperçu de l'image d'annonce", { zoomable: true }) : ""}
         <div class="field" style="margin-bottom:0;">
           <label>Image de l'annonce (PNG, JPG ou WebP)</label>
           <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
@@ -723,7 +809,7 @@ function renderNewsPublisherCard({ idPrefix = "adminNews", isMod = true } = {}) 
         <div class="field" style="margin-bottom:0;">
           <label>Ou coller une URL HTTPS d'image</label>
           <div style="display:flex;gap:8px;">
-            <input type="url" id="${idPrefix}Url" placeholder="https://..." value="${esc(editing?.imageDataUrl?.startsWith("https://") ? editing.imageDataUrl : "")}" />
+            <input type="url" id="${idPrefix}Url" placeholder="https://..." value="${esc(state.pendingNewsImageUrl === "" ? "" : (editing?.imageDataUrl?.startsWith("https://") ? editing.imageDataUrl : ""))}" />
             <button type="button" class="btn btn-outline" id="${idPrefix}PreviewUrl">Aperçu</button>
           </div>
         </div>
@@ -753,7 +839,7 @@ function renderNewsPublisherCard({ idPrefix = "adminNews", isMod = true } = {}) 
             <span>Épingler cette annonce en haut de l'accueil</span>
           </label>` : ""}
         <div class="news-actions">
-          <button type="submit" class="btn btn-primary">${editing ? "Renvoyer au SG" : isMod ? "Publier à l'accueil" : "Envoyer au SG pour validation"}</button>
+          <button type="submit" class="btn btn-primary">${submitLabel}</button>
           ${editing ? `<button type="button" class="btn btn-outline" id="${idPrefix}CancelEdit">Annuler</button>` : ""}
         </div>
       </form>
@@ -764,9 +850,9 @@ function renderNewsPublisherCard({ idPrefix = "adminNews", isMod = true } = {}) 
 function renderNewsModerationItem(n, { showModActions = false, showAuthorResubmit = false } = {}) {
   const st = getNewsStatus(n);
   const meta = NEWS_STATUS_META[st] || NEWS_STATUS_META.PUBLISHED;
-  const isOwnEditable = showAuthorResubmit && n.authorId === state.user?.uid && ["PENDING", "FLAGGED", "REJECTED"].includes(st);
+  const isOwnEditable = showAuthorResubmit && n.authorId === state.user?.uid;
   return `
-    <div class="card stack">
+    <div class="card stack news-card">
       ${renderNewsBannerHtml(n.imageDataUrl, n.title)}
       <div class="row-between">
         <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
@@ -785,14 +871,15 @@ function renderNewsModerationItem(n, { showModActions = false, showAuthorResubmi
         </div>` : ""}
       ${showModActions ? `
         <div class="news-actions">
+          <button type="button" class="btn btn-outline" data-news-edit="${esc(n.id)}">Modifier</button>
           ${st !== "PUBLISHED" ? `<button type="button" class="btn btn-primary" data-news-accept="${esc(n.id)}" data-news-title="${esc(n.title)}">Accepter & Publier</button>` : ""}
           <button type="button" class="btn btn-warn" data-news-flag="${esc(n.id)}" data-news-title="${esc(n.title)}">Signaler</button>
           <button type="button" class="btn btn-danger" data-news-reject="${esc(n.id)}" data-news-title="${esc(n.title)}">Refuser</button>
           <button type="button" class="btn btn-outline" data-news-delete="${esc(n.id)}" data-news-title="${esc(n.title)}">Supprimer</button>
         </div>` : ""}
-      ${isOwnEditable ? `
+      ${!showModActions && isOwnEditable ? `
         <div class="news-actions">
-          <button type="button" class="btn btn-outline" data-news-edit="${esc(n.id)}">Modifier & Renvoyer au SG</button>
+          <button type="button" class="btn btn-outline" data-news-edit="${esc(n.id)}">${st === "PUBLISHED" ? "Modifier (revalidation SG)" : "Modifier & Renvoyer au SG"}</button>
         </div>` : ""}
     </div>
   `;
@@ -819,6 +906,7 @@ function liveCounter(kind) {
 
 function renderHome() {
   const actor = state.profile ? `${state.profile.prenoms} ${state.profile.nom}`.trim() : state.user?.displayName;
+  const canExploreAll = hasAssignedRole();
   return `
     <section class="hero">
       <img class="hero-bg-img" src="${esc(ASSETS)}/img_jcb_hero.jpg" alt="Jeunesse Consciente de Bondoukou" />
@@ -828,15 +916,17 @@ function renderHome() {
         <h2>La jeunesse en maturité</h2>
         <p>
           ${actor
-            ? `Bienvenue, <strong>${esc(actor)}</strong>. Retrouvez vos actualités officielles, vos cotisations, vos projets collaboratifs et votre carte numérique synchronisés en temps réel.`
+            ? `Bienvenue, <strong>${esc(actor)}</strong>. ${canExploreAll ? "Retrouvez vos actualités officielles, vos cotisations, vos projets collaboratifs et votre carte numérique synchronisés en temps réel." : "Consultez les annonces officielles, suivez vos cotisations et accédez à votre profil membre."}`
             : `Plateforme officielle d'organisation, de collaboration et de suivi des initiatives de la jeunesse de Bondoukou et du Gontougo.`}
         </p>
         <div class="hero-actions">
           ${state.user
             ? `<button class="btn btn-gold" data-go="profile">Ma carte membre</button>`
             : `<button class="btn btn-gold" id="heroJoinBtn">Rejoindre la JCB</button>`}
-          <button class="btn btn-ghost-light" data-go="hub">Actualités & Bureau</button>
-          <button class="btn btn-ghost-light" data-go="projects">Initiatives</button>
+          ${canExploreAll
+            ? `<button class="btn btn-ghost-light" data-go="hub">Actualités & Bureau</button>
+               <button class="btn btn-ghost-light" data-go="projects">Initiatives</button>`
+            : `<button class="btn btn-ghost-light" data-go="dues">Mes cotisations</button>`}
         </div>
       </div>
     </section>
@@ -852,7 +942,7 @@ function renderHome() {
     </section>
 
     ${(() => {
-      const pubNews = state.news.filter((n) => getNewsStatus(n) === "PUBLISHED").slice(0, 3);
+      const pubNews = state.news.filter((n) => getNewsStatus(n) === "PUBLISHED");
       if (pubNews.length === 0) return "";
       return `
       <section class="stack">
@@ -861,19 +951,31 @@ function renderHome() {
             <span class="eyebrow">Secrétariat Général</span>
             <h3>Annonces officielles</h3>
           </div>
-          <button class="btn btn-outline" data-go-hub-news="1">Tout voir</button>
+          ${canExploreAll ? `<button class="btn btn-outline" data-go-hub-news="1">Tout voir</button>` : ""}
         </div>
-        <div class="grid grid-2">
-          ${pubNews.map((n) => `
-            <div class="card stack">
+        <div class="news-grid">
+          ${pubNews.map((n) => {
+            const previewText = n.summary || (n.content ? n.content.slice(0, 140) : "");
+            const hasFullText = Boolean(n.content && n.content.trim().length > 0 && (n.content.trim() !== previewText.trim()));
+            return `
+            <article class="card stack news-card">
               ${renderNewsBannerHtml(n.imageDataUrl, n.title)}
               <div class="row-between">
-                <span class="badge">${esc(n.category)}</span>
-                ${n.pinned ? `<span class="badge gold">À la une</span>` : ""}
+                <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+                  <span class="badge">${esc(n.category)}</span>
+                  ${n.pinned ? `<span class="badge gold">À la une</span>` : ""}
+                </div>
+                <span class="muted">${esc(n.authorName || "Secrétariat Général")}</span>
               </div>
               <h3>${esc(n.title)}</h3>
-              <p class="muted">${esc(n.summary || n.content.slice(0, 140))}</p>
-            </div>`).join("")}
+              ${previewText ? `<p class="muted">${esc(previewText)}</p>` : ""}
+              ${hasFullText ? `
+                <details class="news-details">
+                  <summary>Lire l'annonce complète</summary>
+                  <p class="news-full-text">${esc(n.content)}</p>
+                </details>` : ""}
+            </article>`;
+          }).join("")}
         </div>
       </section>`;
     })()}
@@ -886,7 +988,9 @@ function renderHome() {
         <ul class="official-list">
           ${OFFICIAL_VISION_POINTS.map((p) => `<li>${esc(p)}</li>`).join("")}
         </ul>
-        <button class="btn btn-outline" data-go="hub" style="align-self:flex-start;">Découvrir la Vie JCB</button>
+        ${canExploreAll
+          ? `<button class="btn btn-outline" data-go="hub" style="align-self:flex-start;">Découvrir la Vie JCB</button>`
+          : `<button class="btn btn-outline" data-go="profile" style="align-self:flex-start;">Voir mon profil</button>`}
       </div>
       <div class="card stack">
         <img class="card-banner" src="${esc(ASSETS)}/img_jcb_project_eco.jpg" alt="Initiatives et développement durable JCB" />
@@ -1439,6 +1543,7 @@ function renderAdmin() {
 }
 
 function render() {
+  syncNavVisibility();
   const main = document.getElementById("mainView");
   if (state.tab === "home") main.innerHTML = renderHome();
   else if (state.tab === "hub") main.innerHTML = renderHub();
@@ -1457,7 +1562,21 @@ function render() {
     el.addEventListener("click", (e) => { e.stopPropagation(); setTab(el.dataset.go); });
   });
   main.querySelectorAll("[data-go-hub-news]").forEach((el) => {
-    el.addEventListener("click", () => { state.hubSub = "news"; setTab("hub"); });
+    el.addEventListener("click", () => {
+      if (!hasAssignedRole()) return;
+      state.hubSub = "news";
+      setTab("hub");
+    });
+  });
+  main.querySelectorAll("[data-zoom-img]").forEach((el) => {
+    const open = () => openImageLightbox(el.dataset.zoomImg, el.dataset.zoomAlt);
+    el.addEventListener("click", open);
+    el.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        open();
+      }
+    });
   });
   ["heroJoinBtn", "hubLoginBtn", "projLoginBtn", "duesLoginBtn"].forEach((id) => {
     const b = document.getElementById(id);
@@ -1966,6 +2085,7 @@ function render() {
         const pinned = isMod ? Boolean(fd.get("pinned")) : false;
         const editingId = formEl.dataset.editingNews || "";
         const existingItem = editingId ? state.news.find((x) => x.id === editingId) : null;
+        const removedImage = state.pendingNewsImageUrl === "";
         const rawImg = state.pendingNewsImageUrl !== null
           ? state.pendingNewsImageUrl
           : (existingItem?.imageDataUrl || "");
@@ -1985,9 +2105,13 @@ function render() {
               status: isMod ? (existingItem.status || "PUBLISHED") : "PENDING",
               updatedAt: serverTimestamp(),
             };
-            if (imgUrl) payload.imageDataUrl = imgUrl;
+            if (imgUrl) {
+              payload.imageDataUrl = imgUrl;
+            } else if (removedImage && existingItem.imageDataUrl) {
+              payload.imageDataUrl = deleteField();
+            }
             await updateDoc(doc(db, "news", editingId), payload);
-            showToast(isMod ? "Annonce mise à jour." : "Annonce corrigée et renvoyée au SG.");
+            showToast(isMod ? "Annonce mise à jour." : "Annonce modifiée et renvoyée au SG pour validation.");
           } else {
             const payload = {
               title,

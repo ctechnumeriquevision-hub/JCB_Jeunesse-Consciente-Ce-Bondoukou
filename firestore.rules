@@ -367,7 +367,7 @@ service cloud.firestore {
           (
             isCommOfficer() &&
             existing().authorId == request.auth.uid &&
-            existing().status in ['PENDING', 'FLAGGED', 'REJECTED'] &&
+            existing().status in ['PENDING', 'FLAGGED', 'REJECTED', 'PUBLISHED'] &&
             incoming().status == 'PENDING' &&
             incoming().pinned == false &&
             !incoming().diff(existing()).affectedKeys().hasAny(['reviewedBy', 'reviewNote'])

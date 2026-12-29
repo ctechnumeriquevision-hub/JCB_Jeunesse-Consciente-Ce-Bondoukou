@@ -11,6 +11,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -53,6 +54,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -86,6 +90,7 @@ import com.example.ui.theme.JcbThemeTokens
 @Composable
 fun PublicHomeScreen(
     isSignedIn: Boolean,
+    canAccessFullPortal: Boolean = false,
     memberDisplayName: String?,
     memberStatusLabel: String?,
     unreadNotifications: Int,
@@ -104,6 +109,7 @@ fun PublicHomeScreen(
     onOpenProfile: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    var expandedNewsId by remember { mutableStateOf<String?>(null) }
     val publishedNews = newsItems.filter { it.statusEnum == NewsStatus.PUBLISHED }
     val displayedNews = if (publishedNews.isNotEmpty()) publishedNews else if (isSignedIn) emptyList() else JcbReferenceData.PUBLIC_NEWS_PREVIEW
     val displayedActivities = if (isSignedIn) activities else JcbReferenceData.PUBLIC_ACTIVITIES_PREVIEW
@@ -301,14 +307,26 @@ fun PublicHomeScreen(
                                     style = MaterialTheme.typography.labelLarge
                                 )
                             }
-                            OutlinedButton(
-                                onClick = onOpenHub,
-                                shape = RoundedCornerShape(999.dp),
-                                colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
-                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.6f)),
-                                modifier = Modifier.testTag("hero_secondary_cta")
-                            ) {
-                                Text("Statuts & Vie JCB", style = MaterialTheme.typography.labelLarge)
+                            if (canAccessFullPortal) {
+                                OutlinedButton(
+                                    onClick = onOpenHub,
+                                    shape = RoundedCornerShape(999.dp),
+                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
+                                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.6f)),
+                                    modifier = Modifier.testTag("hero_secondary_cta")
+                                ) {
+                                    Text("Statuts & Vie JCB", style = MaterialTheme.typography.labelLarge)
+                                }
+                            } else {
+                                OutlinedButton(
+                                    onClick = onOpenDues,
+                                    shape = RoundedCornerShape(999.dp),
+                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
+                                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.6f)),
+                                    modifier = Modifier.testTag("hero_secondary_cta")
+                                ) {
+                                    Text("Mes cotisations", style = MaterialTheme.typography.labelLarge)
+                                }
                             }
                         }
                     }
@@ -440,13 +458,20 @@ fun PublicHomeScreen(
                     .padding(horizontal = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    QuickModuleCard("Actualités &\nCommuniqués", Icons.Outlined.Article, onOpenHub, Modifier.weight(1f))
-                    QuickModuleCard("Projets &\nInitiatives", Icons.Outlined.RocketLaunch, onOpenProjects, Modifier.weight(1f))
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    QuickModuleCard("Cotisations\n(200 FCFA / mois)", Icons.Outlined.Payments, onOpenDues, Modifier.weight(1f))
-                    QuickModuleCard("Statuts &\nDocuments", Icons.Outlined.Description, onOpenHub, Modifier.weight(1f))
+                if (canAccessFullPortal) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        QuickModuleCard("Actualités &\nCommuniqués", Icons.Outlined.Article, onOpenHub, Modifier.weight(1f))
+                        QuickModuleCard("Projets &\nInitiatives", Icons.Outlined.RocketLaunch, onOpenProjects, Modifier.weight(1f))
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        QuickModuleCard("Cotisations\n(200 FCFA / mois)", Icons.Outlined.Payments, onOpenDues, Modifier.weight(1f))
+                        QuickModuleCard("Statuts &\nDocuments", Icons.Outlined.Description, onOpenHub, Modifier.weight(1f))
+                    }
+                } else {
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        QuickModuleCard("Mes cotisations\n(200 FCFA / mois)", Icons.Outlined.Payments, onOpenDues, Modifier.weight(1f))
+                        QuickModuleCard("Mon profil &\nCarte membre", Icons.Outlined.VerifiedUser, onOpenProfile, Modifier.weight(1f))
+                    }
                 }
             }
         }
@@ -619,67 +644,113 @@ fun PublicHomeScreen(
                         title = "Dernières actualités",
                         modifier = Modifier.weight(1f)
                     )
-                    IconButton(onClick = onOpenHub) {
-                        Icon(
-                            Icons.AutoMirrored.Outlined.ArrowForward,
-                            contentDescription = "Voir toutes les actualités",
-                            tint = ext.accentIcon
-                        )
+                    if (canAccessFullPortal) {
+                        IconButton(onClick = onOpenHub) {
+                            Icon(
+                                Icons.AutoMirrored.Outlined.ArrowForward,
+                                contentDescription = "Voir toutes les actualités",
+                                tint = ext.accentIcon
+                            )
+                        }
                     }
                 }
                 if (!isSignedIn && publishedNews.isEmpty()) {
                     Text(
-                        text = "Présentation institutionnelle — connectez-vous pour accéder à l'ensemble des modules.",
+                        text = "Présentation institutionnelle — connectez-vous pour consulter votre profil et vos cotisations.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
                 if (displayedNews.isEmpty()) {
                     Text(
-                        text = "Aucune actualité publiée dans Firestore pour le moment.",
+                        text = "Aucune actualité publiée pour le moment.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 } else {
-                    displayedNews.take(3).forEach { news ->
-                        Card(
-                            shape = RoundedCornerShape(16.dp),
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(16.dp))
-                                .clickable(onClick = onOpenHub)
-                        ) {
-                            Column {
-                                if (!news.imageDataUrl.isNullOrBlank()) {
-                                    JcbNewsImage(
-                                        imageDataUrl = news.imageDataUrl,
-                                        contentDescription = news.title,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .aspectRatio(16f / 9f)
-                                    )
-                                }
-                                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Row(
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        JcbStatusBadge(
-                                            label = news.categoryEnum.label,
-                                            containerColor = MaterialTheme.colorScheme.primaryContainer,
-                                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer
-                                        )
-                                        Text(news.authorName, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    val itemsToShow = displayedNews.take(6)
+                    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                        val twoCols = maxWidth >= 640.dp
+                        val rows = if (twoCols) itemsToShow.chunked(2) else itemsToShow.map { listOf(it) }
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            rows.forEach { rowItems ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    rowItems.forEach { news ->
+                                        val isExpanded = expandedNewsId == news.id
+                                        Card(
+                                            shape = RoundedCornerShape(16.dp),
+                                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(16.dp))
+                                                .clickable {
+                                                    expandedNewsId = if (isExpanded) null else news.id
+                                                }
+                                        ) {
+                                            Column {
+                                                if (!news.imageDataUrl.isNullOrBlank()) {
+                                                    JcbNewsImage(
+                                                        imageDataUrl = news.imageDataUrl,
+                                                        contentDescription = news.title,
+                                                        contentScale = ContentScale.Fit,
+                                                        enableFullScreenPreview = true,
+                                                        modifier = Modifier.fillMaxWidth()
+                                                    )
+                                                }
+                                                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                    Row(
+                                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                        verticalAlignment = Alignment.CenterVertically
+                                                    ) {
+                                                        JcbStatusBadge(
+                                                            label = news.categoryEnum.label,
+                                                            containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                                                        )
+                                                        Text(
+                                                            news.authorName,
+                                                            style = MaterialTheme.typography.bodySmall,
+                                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                    }
+                                                    Text(news.title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
+                                                    if (isExpanded) {
+                                                        Text(
+                                                            news.content,
+                                                            style = MaterialTheme.typography.bodyMedium,
+                                                            color = MaterialTheme.colorScheme.onSurface
+                                                        )
+                                                        Text(
+                                                            "Réduire ▲",
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = ext.accentIcon
+                                                        )
+                                                    } else {
+                                                        Text(
+                                                            news.summary,
+                                                            style = MaterialTheme.typography.bodySmall,
+                                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                            maxLines = 3,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                        Text(
+                                                            if (!news.imageDataUrl.isNullOrBlank()) "Lire la suite • Appuyez sur l'image pour agrandir" else "Lire la suite ▼",
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = ext.accentIcon
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
                                     }
-                                    Text(news.title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
-                                    Text(
-                                        news.summary,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
+                                    if (twoCols && rowItems.size == 1) {
+                                        Spacer(Modifier.weight(1f))
+                                    }
                                 }
                             }
                         }
@@ -816,18 +887,29 @@ fun PublicHomeScreen(
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Text(
-                            text = if (isSignedIn) "Proposez une initiative pour Bondoukou" else "Prêt à vous engager pour Bondoukou ?",
+                            text = when {
+                                isSignedIn && canAccessFullPortal -> "Proposez une initiative pour Bondoukou"
+                                isSignedIn -> "Suivez vos cotisations & votre profil"
+                                else -> "Prêt à vous engager pour Bondoukou ?"
+                            },
                             style = MaterialTheme.typography.headlineMedium,
                             color = Color.White
                         )
                         Text(
-                            text = if (isSignedIn) "Chaque membre peut soumettre un projet de développement communautaire suivi par le bureau exécutif."
-                            else "Créez votre compte membre en deux étapes. Après validation par le Secrétariat Général, votre carte numérique avec QR code sera activée.",
+                            text = when {
+                                isSignedIn && canAccessFullPortal -> "Chaque responsable peut soumettre un projet de développement communautaire suivi par le bureau exécutif."
+                                isSignedIn -> "Consultez votre calendrier de cotisations mensuelles (200 FCFA) et votre carte numérique de membre JCB."
+                                else -> "Créez votre compte membre en deux étapes. Après validation par le Secrétariat Général, votre carte numérique avec QR code sera activée."
+                            },
                             style = MaterialTheme.typography.bodyMedium,
                             color = Color.White.copy(alpha = 0.9f)
                         )
                         Button(
-                            onClick = if (isSignedIn) onOpenProjects else onJoinClick,
+                            onClick = when {
+                                isSignedIn && canAccessFullPortal -> onOpenProjects
+                                isSignedIn -> onOpenDues
+                                else -> onJoinClick
+                            },
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = JcbGold,
                                 contentColor = JcbForestDark
@@ -836,7 +918,11 @@ fun PublicHomeScreen(
                             modifier = Modifier.testTag("footer_cta_button")
                         ) {
                             Text(
-                                text = if (isSignedIn) "Soumettre un projet" else stringResource(R.string.action_join_jcb),
+                                text = when {
+                                    isSignedIn && canAccessFullPortal -> "Soumettre un projet"
+                                    isSignedIn -> "Voir mes cotisations"
+                                    else -> stringResource(R.string.action_join_jcb)
+                                },
                                 style = MaterialTheme.typography.labelLarge
                             )
                         }

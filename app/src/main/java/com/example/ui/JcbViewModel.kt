@@ -124,6 +124,12 @@ class JcbViewModel(
         p?.statusEnum == MemberStatus.ACTIVE && p.roleEnum == JcbRole.COMMUNICATION_OFFICER
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), false)
 
+    /** True only when the user is a verified Admin OR an ACTIVE member assigned a role beyond MEMBER. */
+    val hasAssignedRole: StateFlow<Boolean> = kotlinx.coroutines.flow.combine(isAdmin, myProfile) { admin, pState ->
+        val p = (pState as? UiState.Success)?.data
+        admin || (p?.statusEnum == MemberStatus.ACTIVE && p.roleEnum != JcbRole.MEMBER)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), false)
+
     val news: StateFlow<UiState<List<NewsItem>>> =
         kotlinx.coroutines.flow.combine(canModerateNews, isCommOfficer) { canMod, isComm -> canMod to isComm }
             .flatMapLatest { (canMod, isComm) ->
@@ -296,6 +302,26 @@ class JcbViewModel(
         }
     ) {
         repository.moderateNews(newsId, newsTitle, newStatus, reviewNote, actorName, pinned)
+    }
+
+    fun updateNews(
+        newsId: String,
+        title: String,
+        summary: String,
+        content: String,
+        category: NewsCategory,
+        pinned: Boolean,
+        imageDataUrl: String?,
+        removeImage: Boolean,
+        publishImmediately: Boolean,
+        actorName: String,
+        canAudit: Boolean
+    ) = runMutation(
+        if (publishImmediately) "Annonce modifiée et enregistrée."
+        else "Annonce modifiée et renvoyée au Secrétariat Général pour validation."
+    ) {
+        val status = if (publishImmediately) NewsStatus.PUBLISHED else NewsStatus.PENDING
+        repository.updateNews(newsId, title, summary, content, category, pinned, imageDataUrl, removeImage, status, actorName, canAudit)
     }
 
     fun deleteNews(newsId: String, title: String, actorName: String) =

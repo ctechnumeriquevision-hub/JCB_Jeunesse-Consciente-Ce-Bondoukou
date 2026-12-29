@@ -28,6 +28,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Dataset
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Flag
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Language
@@ -117,6 +118,7 @@ fun AdminDashboardScreen(
     auditLogs: List<AuditLog>,
     isBusy: Boolean,
     onPublishNews: (title: String, summary: String, content: String, category: NewsCategory, pinned: Boolean, imageDataUrl: String?) -> Unit,
+    onUpdateNews: (newsId: String, title: String, summary: String, content: String, category: NewsCategory, pinned: Boolean, imageDataUrl: String?, removeImage: Boolean) -> Unit = { _, _, _, _, _, _, _, _ -> },
     onModerateNews: (newsId: String, title: String, newStatus: NewsStatus, reviewNote: String?, pinned: Boolean) -> Unit,
     onDeleteNews: (newsId: String, title: String) -> Unit,
     onReviewRequest: (targetUid: String, approve: Boolean, memberNumber: String?, role: JcbRole, note: String) -> Unit,
@@ -136,6 +138,7 @@ fun AdminDashboardScreen(
     var editingMember by remember { mutableStateOf<MemberProfile?>(null) }
     var showAddBoardDialog by remember { mutableStateOf(false) }
     var moderatingNews by remember { mutableStateOf<Pair<NewsItem, NewsStatus>?>(null) }
+    var editingNews by remember { mutableStateOf<NewsItem?>(null) }
 
     val ext = JcbThemeTokens.extended
     val activeMembers = users.count { it.statusEnum == MemberStatus.ACTIVE }
@@ -244,7 +247,13 @@ fun AdminDashboardScreen(
                     item {
                         NewsPublisherAdminCard(
                             isBusy = isBusy,
-                            onPublish = onPublishNews
+                            editingItem = editingNews,
+                            onCancelEdit = { editingNews = null },
+                            onPublish = onPublishNews,
+                            onUpdate = { id, t, s, c, cat, pin, img, removeImg ->
+                                onUpdateNews(id, t, s, c, cat, pin, img, removeImg)
+                                editingNews = null
+                            }
                         )
                     }
                     if (newsItems.isEmpty()) {
@@ -264,9 +273,7 @@ fun AdminDashboardScreen(
                                         JcbNewsImage(
                                             imageDataUrl = item.imageDataUrl,
                                             contentDescription = item.title,
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .aspectRatio(16f / 9f)
+                                            modifier = Modifier.fillMaxWidth()
                                         )
                                     }
                                     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -299,6 +306,11 @@ fun AdminDashboardScreen(
                                                         contentColor = MaterialTheme.colorScheme.onPrimary
                                                     )
                                                 ) { Text("Accepter & Publier") }
+                                            }
+                                            OutlinedButton(onClick = { editingNews = item }) {
+                                                Icon(Icons.Outlined.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                Spacer(Modifier.width(4.dp))
+                                                Text("Modifier")
                                             }
                                             OutlinedButton(onClick = { moderatingNews = item to NewsStatus.FLAGGED }) {
                                                 Icon(Icons.Outlined.Flag, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -866,19 +878,25 @@ private fun BrandingAdminCard(
 @Composable
 private fun NewsPublisherAdminCard(
     isBusy: Boolean,
-    onPublish: (title: String, summary: String, content: String, category: NewsCategory, pinned: Boolean, imageDataUrl: String?) -> Unit
+    editingItem: NewsItem? = null,
+    onCancelEdit: () -> Unit = {},
+    onPublish: (title: String, summary: String, content: String, category: NewsCategory, pinned: Boolean, imageDataUrl: String?) -> Unit,
+    onUpdate: (newsId: String, title: String, summary: String, content: String, category: NewsCategory, pinned: Boolean, imageDataUrl: String?, removeImage: Boolean) -> Unit = { _, _, _, _, _, _, _, _ -> }
 ) {
     val ext = JcbThemeTokens.extended
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    var title by remember { mutableStateOf("") }
-    var summary by remember { mutableStateOf("") }
-    var content by remember { mutableStateOf("") }
-    var category by remember { mutableStateOf(NewsCategory.ANNONCE) }
-    var pinned by remember { mutableStateOf(true) }
-    var imageDataUrl by remember { mutableStateOf<String?>(null) }
-    var urlInput by remember { mutableStateOf("") }
+    var title by remember(editingItem?.id) { mutableStateOf(editingItem?.title.orEmpty()) }
+    var summary by remember(editingItem?.id) { mutableStateOf(editingItem?.summary.orEmpty()) }
+    var content by remember(editingItem?.id) { mutableStateOf(editingItem?.content.orEmpty()) }
+    var category by remember(editingItem?.id) { mutableStateOf(editingItem?.categoryEnum ?: NewsCategory.ANNONCE) }
+    var pinned by remember(editingItem?.id) { mutableStateOf(editingItem?.pinned ?: true) }
+    var imageDataUrl by remember(editingItem?.id) { mutableStateOf(editingItem?.imageDataUrl) }
+    var removeImage by remember(editingItem?.id) { mutableStateOf(false) }
+    var urlInput by remember(editingItem?.id) {
+        mutableStateOf(if (editingItem?.imageDataUrl?.startsWith("https://") == true) editingItem.imageDataUrl.orEmpty() else "")
+    }
     var isEncoding by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
 
@@ -893,6 +911,7 @@ private fun NewsPublisherAdminCard(
             isEncoding = false
             res.onSuccess { encoded ->
                 imageDataUrl = encoded
+                removeImage = false
             }.onFailure { err ->
                 errorMsg = err.message ?: "Image impossible à optimiser (essayez une image JPG ou PNG plus légère)."
             }
@@ -911,23 +930,25 @@ private fun NewsPublisherAdminCard(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Text(
-                "Publier une annonce à l'accueil",
+                if (editingItem != null) "Modifier l'annonce" else "Publier une annonce à l'accueil",
                 style = MaterialTheme.typography.titleMedium,
                 color = ext.headingColor
             )
             Text(
-                "Espace réservé au Secrétaire Général (SG) et à l'Administrateur. Les propositions des Chargés de Communication apparaissent ci-dessous en attente de validation.",
+                if (editingItem != null)
+                    "Corrigez le titre, le texte, la catégorie ou l'image puis enregistrez vos modifications."
+                else
+                    "Espace réservé au Secrétaire Général (SG) et à l'Administrateur. Les propositions des Chargés de Communication apparaissent ci-dessous en attente de validation.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
-            if (!imageDataUrl.isNullOrBlank()) {
+            if (!imageDataUrl.isNullOrBlank() && !removeImage) {
                 JcbNewsImage(
                     imageDataUrl = imageDataUrl,
                     contentDescription = "Aperçu de l'image d'annonce",
                     modifier = Modifier
                         .fillMaxWidth()
-                        .aspectRatio(16f / 9f)
                         .clip(RoundedCornerShape(14.dp))
                 )
             }
@@ -946,12 +967,13 @@ private fun NewsPublisherAdminCard(
                 ) {
                     Icon(Icons.Outlined.Image, contentDescription = null)
                     Spacer(Modifier.width(6.dp))
-                    Text(if (isEncoding) "Optimisation…" else "Choisir une image")
+                    Text(if (isEncoding) "Optimisation…" else if (imageDataUrl.isNullOrBlank() || removeImage) "Choisir une image" else "Changer l'image")
                 }
-                if (imageDataUrl != null) {
+                if (!imageDataUrl.isNullOrBlank() && !removeImage) {
                     OutlinedButton(
                         onClick = {
                             imageDataUrl = null
+                            removeImage = true
                             urlInput = ""
                         },
                         enabled = !isBusy
@@ -975,6 +997,7 @@ private fun NewsPublisherAdminCard(
                         if (trimmed.startsWith("https://")) {
                             errorMsg = null
                             imageDataUrl = trimmed
+                            removeImage = false
                         } else {
                             errorMsg = "L'URL doit commencer par https://"
                         }
@@ -1042,33 +1065,55 @@ private fun NewsPublisherAdminCard(
                 Text(errorMsg!!, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
             }
 
-            Button(
-                onClick = {
-                    val t = title.trim()
-                    val c = content.trim()
-                    if (t.length < 3 || c.length < 5) {
-                        errorMsg = "Saisissez un titre (3 caractères min.) et un texte d'événement (5 caractères min.)."
-                        return@Button
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                if (editingItem != null) {
+                    OutlinedButton(
+                        onClick = onCancelEdit,
+                        enabled = !isBusy,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Annuler")
                     }
-                    errorMsg = null
-                    val finalSummary = summary.trim().ifBlank { c.take(120) }
-                    onPublish(t, finalSummary, c, category, pinned, imageDataUrl)
-                    title = ""
-                    summary = ""
-                    content = ""
-                    imageDataUrl = null
-                    urlInput = ""
-                },
-                enabled = !isBusy && !isEncoding,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.primary,
-                    contentColor = MaterialTheme.colorScheme.onPrimary
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("admin_news_publish_button")
-            ) {
-                Text(if (isBusy) "Publication…" else "Publier à l'accueil")
+                }
+                Button(
+                    onClick = {
+                        val t = title.trim()
+                        val c = content.trim()
+                        if (t.length < 3 || c.length < 5) {
+                            errorMsg = "Saisissez un titre (3 caractères min.) et un texte d'événement (5 caractères min.)."
+                            return@Button
+                        }
+                        errorMsg = null
+                        val finalSummary = summary.trim().ifBlank { c.take(120) }
+                        if (editingItem != null) {
+                            onUpdate(editingItem.id, t, finalSummary, c, category, pinned, imageDataUrl, removeImage)
+                        } else {
+                            onPublish(t, finalSummary, c, category, pinned, imageDataUrl)
+                        }
+                        title = ""
+                        summary = ""
+                        content = ""
+                        imageDataUrl = null
+                        removeImage = false
+                        urlInput = ""
+                    },
+                    enabled = !isBusy && !isEncoding,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("admin_news_publish_button")
+                ) {
+                    Text(
+                        when {
+                            isBusy -> "Enregistrement…"
+                            editingItem != null -> "Enregistrer"
+                            else -> "Publier à l'accueil"
+                        }
+                    )
+                }
             }
         }
     }

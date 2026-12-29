@@ -177,15 +177,19 @@ private fun JcbAppRoot() {
                     })
                 }
             } else {
+                val publicTabs = listOf(JcbTab.HOME, JcbTab.DUES, JcbTab.PROFILE)
+                val safePublicTab = if (currentTab in publicTabs) currentTab else JcbTab.HOME
                 JcbAdaptiveScaffold(
-                    currentTab = currentTab,
+                    visibleTabs = publicTabs,
+                    currentTab = safePublicTab,
                     onSelectTab = { currentTab = it },
                     snackbarHostState = remember { SnackbarHostState() }
                 ) { innerPadding ->
                     Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
-                        when (currentTab) {
+                        when (safePublicTab) {
                             JcbTab.HOME -> PublicHomeScreen(
                                 isSignedIn = false,
+                                canAccessFullPortal = false,
                                 memberDisplayName = null,
                                 memberStatusLabel = null,
                                 unreadNotifications = 0,
@@ -198,56 +202,30 @@ private fun JcbAppRoot() {
                                 liveNewsCount = if (publicNews.isNotEmpty()) publicNews.size else null,
                                 publicStats = publicStats,
                                 onJoinClick = { showAuthOverlay = true },
-                                onOpenHub = { currentTab = JcbTab.HUB },
-                                onOpenProjects = { currentTab = JcbTab.PROJECTS },
+                                onOpenHub = { currentTab = JcbTab.HOME },
+                                onOpenProjects = { currentTab = JcbTab.HOME },
                                 onOpenDues = { currentTab = JcbTab.DUES },
                                 onOpenProfile = { showAuthOverlay = true }
                             )
-                        JcbTab.HUB -> CommunityHubScreen(
-                            isSignedIn = false,
-                            isAdmin = false,
-                            memberName = "",
-                            memberNumber = null,
-                            newsList = publicNews,
-                            activities = emptyList(),
-                            sections = emptyList(),
-                            documents = emptyList(),
-                            executiveBoard = emptyList(),
-                            onRegisterAttendance = { showAuthOverlay = true },
-                            onPublishNews = { _, _, _, _, _, _ -> },
-                            onCreateActivity = { _, _, _, _, _, _, _ -> },
-                            onSignInPrompt = { showAuthOverlay = true }
-                        )
-                        JcbTab.PROJECTS -> ProjectsScreen(
-                            isSignedIn = false,
-                            isAdmin = false,
-                            memberName = "",
-                            memberSectionId = "",
-                            projects = emptyList(),
-                            observeComments = { kotlinx.coroutines.flow.flowOf(emptyList()) },
-                            onCreateProject = { _, _, _, _, _, _, _, _ -> showAuthOverlay = true },
-                            onUpdateLifecycle = { _, _, _, _, _ -> },
-                            onAddComment = { _, _ -> },
-                            onSignInPrompt = { showAuthOverlay = true }
-                        )
-                        JcbTab.DUES -> ContributionsScreen(
-                            isSignedIn = false,
-                            isAdmin = false,
-                            currentUserId = null,
-                            contributions = emptyList(),
-                            onSubmitPayment = { _, _, _, _, _ -> showAuthOverlay = true },
-                            onConfirmPayment = { _, _ -> },
-                            onSignInPrompt = { showAuthOverlay = true }
-                        )
-                        JcbTab.PROFILE -> AuthScreen(
-                            onAuthSuccess = {
-                                currentUser = Firebase.auth.currentUser
-                                currentTab = JcbTab.PROFILE
-                            }
-                        )
+                            JcbTab.HUB, JcbTab.PROJECTS -> { /* Restricted until a role is assigned */ }
+                            JcbTab.DUES -> ContributionsScreen(
+                                isSignedIn = false,
+                                isAdmin = false,
+                                currentUserId = null,
+                                contributions = emptyList(),
+                                onSubmitPayment = { _, _, _, _, _ -> showAuthOverlay = true },
+                                onConfirmPayment = { _, _ -> },
+                                onSignInPrompt = { showAuthOverlay = true }
+                            )
+                            JcbTab.PROFILE -> AuthScreen(
+                                onAuthSuccess = {
+                                    currentUser = Firebase.auth.currentUser
+                                    currentTab = JcbTab.PROFILE
+                                }
+                            )
+                        }
                     }
                 }
-            }
         }
         }
     } else {
@@ -297,6 +275,7 @@ private fun AuthenticatedJcbWorkspace(
     val isAdmin by vm.isAdmin.collectAsStateWithLifecycle()
     val canModerateNews by vm.canModerateNews.collectAsStateWithLifecycle()
     val isCommOfficer by vm.isCommOfficer.collectAsStateWithLifecycle()
+    val hasAssignedRole by vm.hasAssignedRole.collectAsStateWithLifecycle()
     val isBusy by vm.isBusy.collectAsStateWithLifecycle()
     val feedback by vm.feedbackMessage.collectAsStateWithLifecycle()
     val profileState by vm.myProfile.collectAsStateWithLifecycle()
@@ -358,6 +337,9 @@ private fun AuthenticatedJcbWorkspace(
                     onPublishNews = { t, s, c, cat, pin, img ->
                         vm.publishNews(t, s, c, cat, actorName, profile?.role ?: "SUPER_ADMIN", pin, img, publishImmediately = true)
                     },
+                    onUpdateNews = { id, t, s, c, cat, pin, img, removeImg ->
+                        vm.updateNews(id, t, s, c, cat, pin, img, removeImg, publishImmediately = true, actorName = actorName, canAudit = isAdmin)
+                    },
                     onModerateNews = { id, t, st, note, pin ->
                         vm.moderateNews(id, t, st, note, actorName, pin)
                     },
@@ -381,8 +363,17 @@ private fun AuthenticatedJcbWorkspace(
             return@CompositionLocalProvider
         }
 
+    val visibleTabs = if (hasAssignedRole) JcbTab.entries else listOf(JcbTab.HOME, JcbTab.DUES, JcbTab.PROFILE)
+    val safeTab = if (currentTab in visibleTabs) currentTab else JcbTab.HOME
+    LaunchedEffect(hasAssignedRole, currentTab) {
+        if (!hasAssignedRole && (currentTab == JcbTab.HUB || currentTab == JcbTab.PROJECTS)) {
+            onSelectTab(JcbTab.HOME)
+        }
+    }
+
     JcbAdaptiveScaffold(
-        currentTab = currentTab,
+        visibleTabs = visibleTabs,
+        currentTab = safeTab,
         onSelectTab = onSelectTab,
         snackbarHostState = snackbarHostState
     ) { innerPadding ->
@@ -392,7 +383,7 @@ private fun AuthenticatedJcbWorkspace(
                 is UiState.Error -> JcbErrorBox(pState.message)
                 is UiState.Success -> {
                     val needsOnboarding = pState.data == null && !isAdmin
-                    if (needsOnboarding && currentTab == JcbTab.PROFILE) {
+                    if (needsOnboarding && safeTab == JcbTab.PROFILE) {
                         OnboardingScreen(
                             sections = sections,
                             isBusy = isBusy,
@@ -402,9 +393,10 @@ private fun AuthenticatedJcbWorkspace(
                             }
                         )
                     } else {
-                        when (currentTab) {
+                        when (safeTab) {
                             JcbTab.HOME -> PublicHomeScreen(
                                 isSignedIn = true,
+                                canAccessFullPortal = hasAssignedRole,
                                 memberDisplayName = actorName,
                                 memberStatusLabel = if (isAdmin) "Admin" else profile?.statusEnum?.label,
                                 unreadNotifications = unreadCount,
@@ -417,13 +409,14 @@ private fun AuthenticatedJcbWorkspace(
                                 liveNewsCount = (newsState as? UiState.Success)?.data?.size,
                                 publicStats = publicStats,
                                 onJoinClick = { onSelectTab(JcbTab.PROFILE) },
-                                onOpenHub = { onSelectTab(JcbTab.HUB) },
-                                onOpenProjects = { onSelectTab(JcbTab.PROJECTS) },
+                                onOpenHub = { if (hasAssignedRole) onSelectTab(JcbTab.HUB) },
+                                onOpenProjects = { if (hasAssignedRole) onSelectTab(JcbTab.PROJECTS) },
                                 onOpenDues = { onSelectTab(JcbTab.DUES) },
                                 onOpenProfile = { onSelectTab(JcbTab.PROFILE) }
                             )
                             JcbTab.HUB -> CommunityHubScreen(
                                 isSignedIn = true,
+                                currentUserId = currentUserId,
                                 isAdmin = isAdmin,
                                 canModerateNews = canModerateNews,
                                 isCommOfficer = isCommOfficer,
@@ -441,6 +434,14 @@ private fun AuthenticatedJcbWorkspace(
                                         profile?.role ?: if (isAdmin) "SUPER_ADMIN" else "MEMBER",
                                         pin, img,
                                         publishImmediately = canModerateNews
+                                    )
+                                },
+                                onUpdateNews = { id, t, s, c, cat, pin, img, removeImg ->
+                                    vm.updateNews(
+                                        id, t, s, c, cat, pin, img, removeImg,
+                                        publishImmediately = canModerateNews,
+                                        actorName = actorName,
+                                        canAudit = isAdmin
                                     )
                                 },
                                 onModerateNews = { id, t, st, note, pin ->
@@ -515,6 +516,7 @@ private fun AuthenticatedJcbWorkspace(
 
 @Composable
 private fun JcbAdaptiveScaffold(
+    visibleTabs: List<JcbTab>,
     currentTab: JcbTab,
     onSelectTab: (JcbTab) -> Unit,
     snackbarHostState: SnackbarHostState,
@@ -525,7 +527,7 @@ private fun JcbAdaptiveScaffold(
         if (useRail) {
             Row(modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
                 NavigationRail(containerColor = MaterialTheme.colorScheme.surface) {
-                    JcbTab.entries.forEach { tab ->
+                    visibleTabs.forEach { tab ->
                         val selected = tab == currentTab
                         NavigationRailItem(
                             selected = selected,
@@ -564,7 +566,7 @@ private fun JcbAdaptiveScaffold(
                         containerColor = MaterialTheme.colorScheme.surface,
                         tonalElevation = 2.dp
                     ) {
-                        JcbTab.entries.forEach { tab ->
+                        visibleTabs.forEach { tab ->
                             val selected = tab == currentTab
                             NavigationBarItem(
                                 selected = selected,

@@ -588,6 +588,49 @@ class JcbRepository(
         }
     }
 
+    suspend fun updateNews(
+        newsId: String,
+        title: String,
+        summary: String,
+        content: String,
+        category: NewsCategory,
+        pinned: Boolean,
+        imageDataUrl: String?,
+        removeImage: Boolean,
+        newStatus: NewsStatus,
+        actorName: String,
+        canAudit: Boolean
+    ): Result<Unit> {
+        val uid = try { requireUserId() } catch (e: Exception) { return Result.failure(e) }
+        return try {
+            val cleanSummary = summary.trim().ifBlank { content.trim().take(180) }
+            val updates = mutableMapOf<String, Any>(
+                "title" to title.trim(),
+                "summary" to cleanSummary,
+                "content" to content.trim(),
+                "category" to category.name,
+                "status" to newStatus.name,
+                "pinned" to (pinned && newStatus == NewsStatus.PUBLISHED),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            when {
+                removeImage -> updates["imageDataUrl"] = FieldValue.delete()
+                !imageDataUrl.isNullOrBlank() -> updates["imageDataUrl"] = imageDataUrl.trim()
+            }
+            db.collection("news").document(newsId).update(updates).await()
+            if (canAudit) {
+                logAudit(uid, actorName, "UPDATE_NEWS", "news", newsId, title.trim())
+                syncPublicStats()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "news/$newsId")
+            Result.failure(e)
+        }
+    }
+
     suspend fun deleteNews(newsId: String, title: String, actorName: String): Result<Unit> {
         val uid = try { requireUserId() } catch (e: Exception) { return Result.failure(e) }
         return try {

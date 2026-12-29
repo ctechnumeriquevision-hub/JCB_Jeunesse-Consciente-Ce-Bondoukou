@@ -560,6 +560,32 @@ test("News moderation: comm officer submits PENDING only; SG flags/rejects/publi
     unauthDb.collection("news").where("status", "==", "PUBLISHED").get()
   );
 
+  // SG can edit a PUBLISHED announcement directly (stays PUBLISHED)
+  await assertSucceeds(
+    sgDb.collection("news").doc("news_comm_1").update({
+      title: "Grande journée citoyenne à Zanzan (Mise à jour)",
+      content: "Rendez-vous de 08h00 à 12h30 au siège social quartier Zanzan résidentiel.",
+      updatedAt: pastDate(80),
+    })
+  );
+
+  // Comm officer can edit their own PUBLISHED announcement, sending it back to PENDING
+  await assertFails(
+    commDb.collection("news").doc("news_comm_1").update({
+      title: "Modif directe non validée",
+      status: "PUBLISHED",
+      updatedAt: pastDate(70),
+    })
+  );
+  await assertSucceeds(
+    commDb.collection("news").doc("news_comm_1").update({
+      title: "Grande journée citoyenne à Zanzan (Corrigée)",
+      status: "PENDING",
+      pinned: false,
+      updatedAt: pastDate(60),
+    })
+  );
+
   // Comm officer cannot delete
   await assertFails(commDb.collection("news").doc("news_comm_1").delete());
 

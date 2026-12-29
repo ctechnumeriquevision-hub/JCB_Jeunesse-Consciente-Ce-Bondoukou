@@ -31,6 +31,7 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Flag
@@ -98,6 +99,7 @@ private enum class HubTab(val label: String) {
 @Composable
 fun CommunityHubScreen(
     isSignedIn: Boolean,
+    currentUserId: String = "",
     isAdmin: Boolean,
     canModerateNews: Boolean = false,
     isCommOfficer: Boolean = false,
@@ -110,6 +112,7 @@ fun CommunityHubScreen(
     executiveBoard: List<ExecutiveMember>,
     onRegisterAttendance: (String) -> Unit,
     onPublishNews: (title: String, summary: String, content: String, category: NewsCategory, pinned: Boolean, imageDataUrl: String?) -> Unit,
+    onUpdateNews: (newsId: String, title: String, summary: String, content: String, category: NewsCategory, pinned: Boolean, imageDataUrl: String?, removeImage: Boolean) -> Unit = { _, _, _, _, _, _, _, _ -> },
     onModerateNews: (newsId: String, title: String, newStatus: NewsStatus, reviewNote: String?, pinned: Boolean) -> Unit = { _, _, _, _, _ -> },
     onDeleteNews: (newsId: String, title: String) -> Unit = { _, _ -> },
     onCreateActivity: (String, String, ActivityType, String, String, String, String) -> Unit,
@@ -118,6 +121,7 @@ fun CommunityHubScreen(
 ) {
     var selectedTab by remember { mutableStateOf(HubTab.NEWS) }
     var showNewsDialog by remember { mutableStateOf(false) }
+    var editingNewsItem by remember { mutableStateOf<NewsItem?>(null) }
     var showActivityDialog by remember { mutableStateOf(false) }
     var moderatingItem by remember { mutableStateOf<Pair<NewsItem, NewsStatus>?>(null) }
     var expandStatutes by remember { mutableStateOf(false) }
@@ -209,9 +213,7 @@ fun CommunityHubScreen(
                                             JcbNewsImage(
                                                 imageDataUrl = item.imageDataUrl,
                                                 contentDescription = item.title,
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .aspectRatio(16f / 9f)
+                                                modifier = Modifier.fillMaxWidth()
                                             )
                                         }
                                         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -246,12 +248,13 @@ fun CommunityHubScreen(
                                                     color = MaterialTheme.colorScheme.error
                                                 )
                                             }
-                                            if (canModerateNews) {
+                                            val canEditThis = canModerateNews || (isCommOfficer && item.authorId == currentUserId)
+                                            if (canModerateNews || canEditThis) {
                                                 Row(
                                                     modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                                 ) {
-                                                    if (st != NewsStatus.PUBLISHED) {
+                                                    if (canModerateNews && st != NewsStatus.PUBLISHED) {
                                                         Button(
                                                             onClick = { onModerateNews(item.id, item.title, NewsStatus.PUBLISHED, null, false) },
                                                             colors = ButtonDefaults.buttonColors(
@@ -260,22 +263,36 @@ fun CommunityHubScreen(
                                                             )
                                                         ) { Text("Accepter") }
                                                     }
-                                                    OutlinedButton(
-                                                        onClick = { moderatingItem = item to NewsStatus.FLAGGED }
-                                                    ) {
-                                                        Icon(Icons.Outlined.Flag, contentDescription = null, modifier = Modifier.size(16.dp))
-                                                        Spacer(Modifier.width(4.dp))
-                                                        Text("Signaler")
-                                                    }
-                                                    if (st != NewsStatus.REJECTED) {
+                                                    if (canEditThis) {
                                                         OutlinedButton(
-                                                            onClick = { moderatingItem = item to NewsStatus.REJECTED }
-                                                        ) { Text("Refuser") }
+                                                            onClick = {
+                                                                editingNewsItem = item
+                                                                showNewsDialog = true
+                                                            }
+                                                        ) {
+                                                            Icon(Icons.Outlined.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                            Spacer(Modifier.width(4.dp))
+                                                            Text("Modifier")
+                                                        }
                                                     }
-                                                    OutlinedButton(
-                                                        onClick = { onDeleteNews(item.id, item.title) }
-                                                    ) {
-                                                        Icon(Icons.Outlined.Delete, contentDescription = "Supprimer", modifier = Modifier.size(16.dp))
+                                                    if (canModerateNews) {
+                                                        OutlinedButton(
+                                                            onClick = { moderatingItem = item to NewsStatus.FLAGGED }
+                                                        ) {
+                                                            Icon(Icons.Outlined.Flag, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                            Spacer(Modifier.width(4.dp))
+                                                            Text("Signaler")
+                                                        }
+                                                        if (st != NewsStatus.REJECTED) {
+                                                            OutlinedButton(
+                                                                onClick = { moderatingItem = item to NewsStatus.REJECTED }
+                                                            ) { Text("Refuser") }
+                                                        }
+                                                        OutlinedButton(
+                                                            onClick = { onDeleteNews(item.id, item.title) }
+                                                        ) {
+                                                            Icon(Icons.Outlined.Delete, contentDescription = "Supprimer", modifier = Modifier.size(16.dp))
+                                                        }
                                                     }
                                                 }
                                             }
@@ -673,12 +690,22 @@ fun CommunityHubScreen(
     }
 
     if (showNewsDialog) {
+        val editing = editingNewsItem
         PublishNewsDialog(
             canPublishDirectly = canModerateNews,
-            onDismiss = { showNewsDialog = false },
-            onSubmit = { title, summary, content, cat, imgUrl ->
-                onPublishNews(title, summary, content, cat, false, imgUrl)
+            editingItem = editing,
+            onDismiss = {
                 showNewsDialog = false
+                editingNewsItem = null
+            },
+            onSubmit = { title, summary, content, cat, imgUrl, removeImg ->
+                if (editing != null) {
+                    onUpdateNews(editing.id, title, summary, content, cat, editing.pinned, imgUrl, removeImg)
+                } else {
+                    onPublishNews(title, summary, content, cat, false, imgUrl)
+                }
+                showNewsDialog = false
+                editingNewsItem = null
             }
         )
     }
@@ -728,16 +755,18 @@ fun CommunityHubScreen(
 @Composable
 private fun PublishNewsDialog(
     canPublishDirectly: Boolean,
+    editingItem: NewsItem? = null,
     onDismiss: () -> Unit,
-    onSubmit: (String, String, String, NewsCategory, String?) -> Unit
+    onSubmit: (title: String, summary: String, content: String, category: NewsCategory, imageDataUrl: String?, removeImage: Boolean) -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var title by remember { mutableStateOf("") }
-    var summary by remember { mutableStateOf("") }
-    var content by remember { mutableStateOf("") }
-    var category by remember { mutableStateOf(NewsCategory.ANNONCE) }
-    var imageDataUrl by remember { mutableStateOf<String?>(null) }
+    var title by remember(editingItem?.id) { mutableStateOf(editingItem?.title.orEmpty()) }
+    var summary by remember(editingItem?.id) { mutableStateOf(editingItem?.summary.orEmpty()) }
+    var content by remember(editingItem?.id) { mutableStateOf(editingItem?.content.orEmpty()) }
+    var category by remember(editingItem?.id) { mutableStateOf(editingItem?.categoryEnum ?: NewsCategory.ANNONCE) }
+    var imageDataUrl by remember(editingItem?.id) { mutableStateOf(editingItem?.imageDataUrl) }
+    var removeImage by remember(editingItem?.id) { mutableStateOf(false) }
     var imageError by remember { mutableStateOf<String?>(null) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) {
@@ -745,6 +774,7 @@ private fun PublishNewsDialog(
                 val res = LogoImageEncoder.encodeAnnouncementUriToDataUrl(context, uri)
                 res.onSuccess {
                     imageDataUrl = it
+                    removeImage = false
                     imageError = null
                 }.onFailure {
                     imageError = it.message ?: "Impossible de charger l'image."
@@ -755,29 +785,53 @@ private fun PublishNewsDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (canPublishDirectly) "Publier une annonce officielle" else "Proposer une annonce au SG") },
+        title = {
+            Text(
+                when {
+                    editingItem != null -> "Modifier l'annonce"
+                    canPublishDirectly -> "Publier une annonce officielle"
+                    else -> "Proposer une annonce au SG"
+                }
+            )
+        },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                if (!imageDataUrl.isNullOrBlank()) {
+                if (editingItem != null && !canPublishDirectly) {
+                    Text(
+                        "Toute modification sera renvoyée au Secrétariat Général pour revalidation.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.secondary
+                    )
+                }
+                if (!imageDataUrl.isNullOrBlank() && !removeImage) {
                     JcbNewsImage(
                         imageDataUrl = imageDataUrl,
                         contentDescription = "Aperçu de l'annonce",
                         modifier = Modifier
                             .fillMaxWidth()
-                            .aspectRatio(16f / 9f)
                             .clip(RoundedCornerShape(10.dp))
                     )
                 }
-                OutlinedButton(
-                    onClick = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Icon(Icons.Outlined.Image, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(if (imageDataUrl == null) "Importer une image" else "Changer l'image")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(
+                        onClick = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Outlined.Image, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (imageDataUrl.isNullOrBlank() || removeImage) "Importer une image" else "Changer l'image")
+                    }
+                    if (!imageDataUrl.isNullOrBlank() && !removeImage) {
+                        OutlinedButton(onClick = {
+                            imageDataUrl = null
+                            removeImage = true
+                        }) {
+                            Icon(Icons.Outlined.Delete, contentDescription = "Retirer l'image", modifier = Modifier.size(18.dp))
+                        }
+                    }
                 }
                 imageError?.let {
                     Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
@@ -801,14 +855,23 @@ private fun PublishNewsDialog(
                 onClick = {
                     val cleanSummary = summary.trim().ifBlank { content.trim().take(180) }
                     if (title.trim().length >= 3 && cleanSummary.length >= 3 && content.trim().length >= 5) {
-                        onSubmit(title, cleanSummary, content, category, imageDataUrl)
+                        onSubmit(title, cleanSummary, content, category, imageDataUrl, removeImage)
                     }
                 },
                 colors = ButtonDefaults.buttonColors(
                     containerColor = MaterialTheme.colorScheme.primary,
                     contentColor = MaterialTheme.colorScheme.onPrimary
                 )
-            ) { Text(if (canPublishDirectly) "Publier" else "Soumettre au SG") }
+            ) {
+                Text(
+                    when {
+                        editingItem != null && canPublishDirectly -> "Enregistrer"
+                        editingItem != null -> "Renvoyer au SG"
+                        canPublishDirectly -> "Publier"
+                        else -> "Soumettre au SG"
+                    }
+                )
+            }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Annuler") } }
     )

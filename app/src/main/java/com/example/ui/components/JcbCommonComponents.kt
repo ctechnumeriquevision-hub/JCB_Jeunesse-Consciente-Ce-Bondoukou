@@ -5,6 +5,7 @@ import android.graphics.Color as AndroidColor
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,16 +13,21 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Verified
 import androidx.compose.material3.Button
+import androidx.compose.material3.IconButton
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -186,29 +192,91 @@ fun JcbNewsImage(
     imageDataUrl: String?,
     contentDescription: String,
     modifier: Modifier = Modifier,
-    contentScale: ContentScale = ContentScale.Crop
+    contentScale: ContentScale = ContentScale.Fit,
+    enableFullScreenPreview: Boolean = true
 ) {
     val clean = imageDataUrl?.trim().orEmpty()
     if (clean.isBlank()) return
     val decodedBitmap = remember(clean) {
         if (clean.startsWith("data:image/")) LogoImageEncoder.decodeDataUrl(clean) else null
     }
-    when {
-        decodedBitmap != null -> {
+    if (decodedBitmap == null && !clean.startsWith("https://")) return
+
+    var showFullScreen by remember(clean) { mutableStateOf(false) }
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f))
+            .heightIn(min = 140.dp, max = 360.dp)
+            .then(
+                if (enableFullScreenPreview) Modifier.clickable { showFullScreen = true }
+                else Modifier
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        if (decodedBitmap != null) {
             Image(
                 bitmap = decodedBitmap.asImageBitmap(),
                 contentDescription = contentDescription,
                 contentScale = contentScale,
-                modifier = modifier
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 140.dp, max = 360.dp)
             )
-        }
-        clean.startsWith("https://") -> {
+        } else {
             AsyncImage(
                 model = clean,
                 contentDescription = contentDescription,
                 contentScale = contentScale,
-                modifier = modifier
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 140.dp, max = 360.dp)
             )
+        }
+    }
+
+    if (showFullScreen) {
+        Dialog(
+            onDismissRequest = { showFullScreen = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.94f))
+                    .clickable { showFullScreen = false }
+                    .padding(16.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                if (decodedBitmap != null) {
+                    Image(
+                        bitmap = decodedBitmap.asImageBitmap(),
+                        contentDescription = contentDescription,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    AsyncImage(
+                        model = clean,
+                        contentDescription = contentDescription,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+                IconButton(
+                    onClick = { showFullScreen = false },
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .background(Color.Black.copy(alpha = 0.55f), CircleShape)
+                ) {
+                    Icon(
+                        Icons.Outlined.Close,
+                        contentDescription = "Fermer l'image",
+                        tint = Color.White
+                    )
+                }
+            }
         }
     }
 }
