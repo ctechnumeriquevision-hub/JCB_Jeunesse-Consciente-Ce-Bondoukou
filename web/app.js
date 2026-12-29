@@ -222,7 +222,7 @@ function onDbError(label) {
   return (err) => {
     console.warn(`Firestore error (${label}):`, err);
     if (err?.code === "permission-denied") {
-      showToast(`Accès refusé par les règles (${label}). Vérifiez votre compte Google.`);
+      showToast(`Accès refusé par les règles (${label}). Vérifiez votre session et la validation de votre e-mail.`);
     } else if (err?.code === "unavailable") {
       state.syncStatus = "error";
       showToast("Connexion à la base de données interrompue.");
@@ -414,27 +414,62 @@ document.getElementById("headerAuthBtn").addEventListener("click", async () => {
   }
 });
 
-// Keyboard shortcut to open/close hidden Admin console (Ctrl+Alt+A / Cmd+Option+A)
-// Firestore rules remain the real server-side access barrier.
-window.addEventListener("keydown", (e) => {
-  const isAdminShortcut =
-    (e.ctrlKey || e.metaKey) &&
-    e.altKey &&
-    !e.shiftKey &&
-    (e.code === "KeyA" || (e.key && e.key.toLowerCase() === "a"));
-  if (!isAdminShortcut) return;
-  e.preventDefault();
+async function openAdminConsole() {
   if (!state.user) {
     showToast("Connectez-vous avec votre compte administrateur.");
     openAuthPortal("login");
     return;
   }
   if (!state.isAdmin) {
-    showToast("Accès réservé aux administrateurs.");
+    try {
+      await state.user.reload();
+      state.isAdmin = await checkIsAdmin(state.user);
+      if (state.isAdmin) {
+        attachPrivateListeners(state.user, true);
+      }
+    } catch {}
+  }
+  if (!state.isAdmin) {
+    if (state.user.email === ADMIN_EMAIL && !state.user.emailVerified) {
+      showToast("E-mail administrateur non vérifié. Validez le lien reçu par mail puis actualisez dans Profil.");
+      setTab("profile");
+      return;
+    }
+    showToast("Accès réservé aux administrateurs vérifiés.");
     return;
   }
   setTab(state.tab === "admin" ? "home" : "admin");
   showToast(state.tab === "admin" ? "Console administrateur ouverte." : "Console administrateur fermée.");
+}
+
+// Reliable hidden Admin shortcuts compatible with French AZERTY, QWERTY, and Mac keyboards:
+//   - Alt + Shift + J  (recommended: avoids Windows AltGr/Ctrl+Alt conflicts)
+//   - Ctrl + Alt + A   (legacy shortcut, supports AZERTY KeyQ/KeyA)
+//   - 5 rapid clicks/taps on the JCB logo in the header (works on phones & tablets)
+// Firestore rules remain the real server-side access barrier.
+window.addEventListener("keydown", (e) => {
+  const key = (e.key || "").toLowerCase();
+  const code = e.code || "";
+  const altShiftJ = e.altKey && e.shiftKey && !e.ctrlKey && !e.metaKey && (code === "KeyJ" || key === "j");
+  const ctrlAltA = (e.ctrlKey || e.metaKey) && e.altKey && !e.shiftKey && (code === "KeyA" || code === "KeyQ" || key === "a" || key === "æ");
+  if (!altShiftJ && !ctrlAltA) return;
+  e.preventDefault();
+  e.stopPropagation();
+  openAdminConsole();
+}, true);
+
+let logoTapCount = 0;
+let logoTapTimer = null;
+document.getElementById("headerLogoRing").addEventListener("click", (e) => {
+  logoTapCount += 1;
+  clearTimeout(logoTapTimer);
+  if (logoTapCount >= 5) {
+    e.stopPropagation();
+    logoTapCount = 0;
+    openAdminConsole();
+    return;
+  }
+  logoTapTimer = setTimeout(() => { logoTapCount = 0; }, 1600);
 });
 
 document.getElementById("brandHomeBtn").addEventListener("click", () => setTab("home"));
