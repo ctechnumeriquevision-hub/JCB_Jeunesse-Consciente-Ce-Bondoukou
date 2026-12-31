@@ -287,6 +287,21 @@ service cloud.firestore {
         isValidTimestampBound(data.updatedAt);
     }
 
+    function isValidSiteBanner(data) {
+      return data.title is string && data.title.size() >= 2 && data.title.size() <= 160 &&
+        isOptString(data, 'subtitle', 600) &&
+        isOptString(data, 'eyebrow', 120) &&
+        (!('photoDataUrl' in data) || (
+          data.photoDataUrl is string &&
+          data.photoDataUrl.size() <= 300000 &&
+          (data.photoDataUrl.matches('^data:image/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$') ||
+           data.photoDataUrl.matches('^https://.+'))
+        )) &&
+        data.version is int && data.version >= 0 && data.version <= 1000000000 &&
+        isOptString(data, 'updatedBy', 120) &&
+        isValidTimestampBound(data.updatedAt);
+    }
+
     // --- COLLECTIONS ---
 
     // Aggregate non-PII public counters for real-time display on the public home screen
@@ -301,7 +316,7 @@ service cloud.firestore {
 
     // Real-time branding configuration (custom JCB logo & optional hosted web URL), Android APK update info, and President's Message
     match /public_config/{configId} {
-      allow get: if configId in ['branding', 'app_update', 'president_message'];
+      allow get: if configId in ['branding', 'app_update', 'president_message', 'hero_banner', 'identity_banner', 'projects_banner'];
       allow list: if false;
       allow create, update: if isAdmin() && (
         (configId == 'branding' && isValidPublicBranding(incoming()) &&
@@ -312,7 +327,10 @@ service cloud.firestore {
           incoming().keys().hasOnly(['versionCode', 'versionName', 'apkUrl', 'releaseNotes', 'mandatory', 'updatedBy', 'updatedAt'])) ||
         (configId == 'president_message' && isValidPresidentMessage(incoming()) &&
           incoming().keys().hasAll(['title', 'message', 'version', 'updatedAt']) &&
-          incoming().keys().hasOnly(['title', 'message', 'signature', 'photoDataUrl', 'version', 'updatedBy', 'updatedAt']))
+          incoming().keys().hasOnly(['title', 'message', 'signature', 'photoDataUrl', 'version', 'updatedBy', 'updatedAt'])) ||
+        (configId in ['hero_banner', 'identity_banner', 'projects_banner'] && isValidSiteBanner(incoming()) &&
+          incoming().keys().hasAll(['title', 'version', 'updatedAt']) &&
+          incoming().keys().hasOnly(['title', 'subtitle', 'eyebrow', 'photoDataUrl', 'version', 'updatedBy', 'updatedAt']))
       );
       allow delete: if false;
     }

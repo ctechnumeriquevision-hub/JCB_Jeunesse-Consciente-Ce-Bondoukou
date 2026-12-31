@@ -84,6 +84,7 @@ import com.example.data.NewsCategory
 import com.example.data.NewsItem
 import com.example.data.NewsStatus
 import com.example.data.PresidentMessage
+import com.example.data.SiteBannerConfig
 import com.example.data.ProjectInitiative
 import com.example.data.Section
 import com.example.ui.components.JcbAnimatedLogo
@@ -91,6 +92,7 @@ import com.example.ui.components.JcbDrawableImage
 import com.example.ui.components.JcbEmptyState
 import com.example.ui.components.JcbNewsImage
 import com.example.ui.components.JcbStatusBadge
+import com.example.ui.theme.JcbForestDark
 import com.example.ui.theme.JcbGold
 import com.example.ui.theme.JcbThemeTokens
 import kotlinx.coroutines.launch
@@ -99,7 +101,7 @@ private enum class AdminTab(val label: String) {
     OVERVIEW("Aperçu"),
     NEWS("Annonces"),
     SECTIONS("Sections"),
-    PRESIDENT("Mot Président"),
+    PRESIDENT("Photos & Textes"),
     BRANDING("Logo & Web"),
     REQUESTS("Demandes"),
     MEMBERS("Membres"),
@@ -114,6 +116,9 @@ fun AdminDashboardScreen(
     isSuperAdmin: Boolean = true,
     branding: AppBranding?,
     presidentMessage: PresidentMessage?,
+    heroBanner: SiteBannerConfig? = null,
+    identityBanner: SiteBannerConfig? = null,
+    projectsBanner: SiteBannerConfig? = null,
     users: List<MemberProfile>,
     requests: List<MembershipRequest>,
     sections: List<Section>,
@@ -132,6 +137,7 @@ fun AdminDashboardScreen(
     onSaveSection: (sectionId: String?, name: String, code: String, commune: String, description: String, leaderName: String, leaderRole: String, meetingSchedule: String, memberCount: Long) -> Unit = { _, _, _, _, _, _, _, _, _ -> },
     onSaveExecutiveMember: (docId: String?, fullName: String, pos: String, commission: String, mandate: String, bio: String, order: Long) -> Unit,
     onSavePresidentMessage: (title: String, message: String, signature: String?, photoDataUrl: String?, removePhoto: Boolean) -> Unit,
+    onSaveSiteBanner: (docId: String, eyebrow: String?, title: String, subtitle: String?, photoDataUrl: String?, removePhoto: Boolean) -> Unit = { _, _, _, _, _, _ -> },
     onUpdateBrandingLogo: (String) -> Unit,
     onResetBrandingLogo: () -> Unit,
     onUpdateWebPortalUrl: (String?) -> Unit,
@@ -490,6 +496,48 @@ fun AdminDashboardScreen(
                             presidentMessage = presidentMessage,
                             isBusy = isBusy,
                             onSave = onSavePresidentMessage
+                        )
+                    }
+                    item {
+                        SiteBannerAdminCard(
+                            heading = "Bannière d'accueil (Hero — App & Web)",
+                            description = "Remplace l'illustration de fond du haut de l'accueil (Android & Web) et de l'en-tête « À propos » (Web) par une vraie photo de vos séminaires.",
+                            docId = "hero_banner",
+                            banner = heroBanner,
+                            fallbackDrawableRes = com.example.R.drawable.img_jcb_hero,
+                            defaultEyebrow = "Bondoukou • Région du Gontougo",
+                            defaultTitle = "Jeunesse Consciente de Bondoukou",
+                            defaultSubtitle = "Portail officiel de la jeunesse de Bondoukou et du Gontougo.",
+                            isBusy = isBusy,
+                            onSave = onSaveSiteBanner
+                        )
+                    }
+                    item {
+                        SiteBannerAdminCard(
+                            heading = "Bannière Identité & Vision (À propos Web)",
+                            description = "Remplace la photo par défaut de la section « Notre Identité — Histoire, Vision & Mission » sur la page À propos.",
+                            docId = "identity_banner",
+                            banner = identityBanner,
+                            fallbackDrawableRes = com.example.R.drawable.img_jcb_community,
+                            defaultEyebrow = "Objectifs officiels (Art. 3 Statuts & Art. 2 RI)",
+                            defaultTitle = "Notre Identité — Histoire, Vision & Mission",
+                            defaultSubtitle = "Découvrez l'histoire, les objectifs et la vision de la Jeunesse Consciente de Bondoukou.",
+                            isBusy = isBusy,
+                            onSave = onSaveSiteBanner
+                        )
+                    }
+                    item {
+                        SiteBannerAdminCard(
+                            heading = "Bannière Projets & Développement (App & Web)",
+                            description = "Remplace la photo par défaut en haut de l'écran Projets (Android) et de la section Repères statutaires (Web).",
+                            docId = "projects_banner",
+                            banner = projectsBanner,
+                            fallbackDrawableRes = com.example.R.drawable.img_jcb_project_eco,
+                            defaultEyebrow = "MODULE STRATÉGIQUE",
+                            defaultTitle = "Projets & Initiatives",
+                            defaultSubtitle = "De la soumission au bilan final pour le développement de Bondoukou.",
+                            isBusy = isBusy,
+                            onSave = onSaveSiteBanner
                         )
                     }
                 }
@@ -1380,6 +1428,220 @@ private fun PresidentMessageAdminCard(
                     .testTag("admin_president_save_button")
             ) {
                 Text(if (isBusy) "Enregistrement…" else "Enregistrer le Mot du Président")
+            }
+        }
+    }
+}
+
+@Composable
+private fun SiteBannerAdminCard(
+    heading: String,
+    description: String,
+    docId: String,
+    banner: SiteBannerConfig?,
+    fallbackDrawableRes: Int,
+    defaultEyebrow: String,
+    defaultTitle: String,
+    defaultSubtitle: String,
+    isBusy: Boolean,
+    onSave: (docId: String, eyebrow: String?, title: String, subtitle: String?, photoDataUrl: String?, removePhoto: Boolean) -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val ext = JcbThemeTokens.extended
+
+    var eyebrow by remember(banner?.version, docId) {
+        mutableStateOf(banner?.eyebrow?.takeIf { it.isNotBlank() } ?: defaultEyebrow)
+    }
+    var title by remember(banner?.version, docId) {
+        mutableStateOf(banner?.title?.takeIf { it.isNotBlank() } ?: defaultTitle)
+    }
+    var subtitle by remember(banner?.version, docId) {
+        mutableStateOf(banner?.subtitle?.takeIf { it.isNotBlank() } ?: defaultSubtitle)
+    }
+    var pendingPhotoUrl by remember(banner?.version, docId) { mutableStateOf<String?>(null) }
+    var removePhoto by remember(banner?.version, docId) { mutableStateOf(false) }
+    var urlInput by remember(banner?.version, docId) {
+        mutableStateOf(if (banner?.photoDataUrl?.startsWith("https://") == true) banner.photoDataUrl.orEmpty() else "")
+    }
+    var isEncoding by remember { mutableStateOf(false) }
+    var errorMsg by remember { mutableStateOf<String?>(null) }
+
+    val photoPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri: Uri? ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        isEncoding = true
+        errorMsg = null
+        scope.launch {
+            val res = LogoImageEncoder.encodeAnnouncementUriToDataUrl(context, uri)
+            isEncoding = false
+            res.onSuccess { encoded ->
+                pendingPhotoUrl = encoded
+                removePhoto = false
+            }.onFailure { err ->
+                errorMsg = err.message ?: "Photo impossible à optimiser (essayez un fichier JPG ou PNG plus léger)."
+            }
+        }
+    }
+
+    val activePreviewUrl = when {
+        removePhoto -> null
+        pendingPhotoUrl != null -> pendingPhotoUrl
+        else -> banner?.photoDataUrl
+    }
+
+    Card(
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(20.dp))
+    ) {
+        Column(
+            modifier = Modifier.padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Icon(Icons.Outlined.Image, contentDescription = null, tint = ext.accentIcon)
+                Text(heading, style = MaterialTheme.typography.titleMedium, color = ext.headingColor, modifier = Modifier.weight(1f))
+                if ((banner?.version ?: 0L) > 0L) {
+                    JcbStatusBadge("v${banner?.version}", JcbGold.copy(alpha = 0.25f), JcbForestDark)
+                }
+            }
+            Text(description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+
+            if (!activePreviewUrl.isNullOrBlank()) {
+                JcbNewsImage(
+                    imageDataUrl = activePreviewUrl,
+                    contentDescription = "Aperçu $heading",
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                )
+            } else {
+                JcbDrawableImage(
+                    drawableRes = fallbackDrawableRes,
+                    contentDescription = "Illustration par défaut",
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(16f / 9f)
+                        .clip(RoundedCornerShape(14.dp))
+                )
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                OutlinedButton(
+                    onClick = {
+                        photoPicker.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                        )
+                    },
+                    enabled = !isBusy && !isEncoding,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("admin_${docId}_pick_photo_button")
+                ) {
+                    Icon(Icons.Outlined.Image, contentDescription = null)
+                    Spacer(Modifier.width(6.dp))
+                    Text(if (isEncoding) "Optimisation…" else "Choisir une photo de séminaire")
+                }
+                if (!activePreviewUrl.isNullOrBlank()) {
+                    OutlinedButton(
+                        onClick = {
+                            pendingPhotoUrl = null
+                            removePhoto = true
+                            urlInput = ""
+                        },
+                        enabled = !isBusy,
+                        modifier = Modifier.testTag("admin_${docId}_reset_photo_button")
+                    ) {
+                        Icon(Icons.Outlined.RestartAlt, contentDescription = "Revenir à l'image par défaut")
+                    }
+                }
+            }
+
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = urlInput,
+                    onValueChange = { urlInput = it },
+                    label = { Text("Ou coller une URL HTTPS de photo") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f)
+                )
+                TextButton(
+                    onClick = {
+                        val trimmed = urlInput.trim()
+                        if (trimmed.startsWith("https://")) {
+                            errorMsg = null
+                            pendingPhotoUrl = trimmed
+                            removePhoto = false
+                        } else {
+                            errorMsg = "L'URL doit commencer par https://"
+                        }
+                    }
+                ) {
+                    Text("Aperçu")
+                }
+            }
+
+            OutlinedTextField(
+                value = eyebrow,
+                onValueChange = { eyebrow = it },
+                label = { Text("Sur-titre / Badge") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            OutlinedTextField(
+                value = title,
+                onValueChange = { title = it },
+                label = { Text("Titre *") },
+                singleLine = true,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("admin_${docId}_title_input")
+            )
+
+            OutlinedTextField(
+                value = subtitle,
+                onValueChange = { subtitle = it },
+                label = { Text("Texte / Sous-titre") },
+                minLines = 2,
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            if (errorMsg != null) {
+                Text(errorMsg!!, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+            }
+
+            Button(
+                onClick = {
+                    val t = title.trim()
+                    if (t.length < 2) {
+                        errorMsg = "Saisissez un titre (2 caractères minimum)."
+                        return@Button
+                    }
+                    errorMsg = null
+                    onSave(
+                        docId,
+                        eyebrow.trim().ifBlank { null },
+                        t,
+                        subtitle.trim().ifBlank { null },
+                        pendingPhotoUrl,
+                        removePhoto
+                    )
+                },
+                enabled = !isBusy && !isEncoding,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("admin_${docId}_save_button")
+            ) {
+                Text(if (isBusy) "Enregistrement…" else "Enregistrer cette zone")
             }
         }
     }

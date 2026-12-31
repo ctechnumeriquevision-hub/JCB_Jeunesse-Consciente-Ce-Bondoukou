@@ -506,6 +506,42 @@ test("Public president_message config: unauth get allowed, non-admin write denie
   await assertFails(adminDb.collection("public_config").doc("president_message").delete());
 });
 
+test("Public editable site banners: unauth get allowed, non-admin write denied, validates photo URLs", async () => {
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID, {
+    email: ADMIN_EMAIL,
+    email_verified: true,
+  }).firestore();
+  const ts = pastDate();
+
+  for (const docId of ["hero_banner", "identity_banner", "projects_banner"]) {
+    await assertSucceeds(
+      adminDb.collection("public_config").doc(docId).set({
+        eyebrow: "Séminaire 2026",
+        title: `Titre personnalisé ${docId}`,
+        subtitle: "Photo réelle du séminaire annuel de Bondoukou.",
+        photoDataUrl: "data:image/jpeg;base64,/9j/4AAQSkZJRg==",
+        version: 1,
+        updatedBy: "Admin JCB",
+        updatedAt: ts,
+      })
+    );
+    await assertSucceeds(unauthDb.collection("public_config").doc(docId).get());
+    await assertFails(aliceDb.collection("public_config").doc(docId).update({
+      title: "Piraté",
+      updatedAt: pastDate(1000),
+    }));
+    await assertFails(adminDb.collection("public_config").doc(docId).set({
+      title: "Titre valide",
+      photoDataUrl: "http://insecure.example.com/photo.jpg",
+      version: 2,
+      updatedAt: pastDate(1000),
+    }));
+    await assertFails(adminDb.collection("public_config").doc(docId).delete());
+  }
+});
+
 test("Official JCB governance roles: admin assigns valid roles; invalid roles rejected", async () => {
   const adminDb = testEnv.authenticatedContext(ADMIN_UID, {
     email: ADMIN_EMAIL,

@@ -101,9 +101,11 @@ import com.example.data.NewsStatus
 import com.example.data.NotificationItem
 import com.example.data.PresidentMessage
 import com.example.data.PublicStats
+import com.example.data.SiteBannerConfig
 import com.example.ui.components.JcbAnimatedLogo
 import com.example.ui.components.JcbAnnouncementCardImage
 import com.example.ui.components.JcbDrawableImage
+import com.example.ui.components.JcbEditableBannerImage
 import com.example.ui.components.JcbNewsDetailDialog
 import com.example.ui.components.JcbNotificationBellButton
 import com.example.ui.components.JcbNotificationsDialog
@@ -130,6 +132,7 @@ fun PublicHomeScreen(
     notificationsPaused: Boolean = false,
     activities: List<Activity>,
     presidentMessage: PresidentMessage? = null,
+    heroBanner: SiteBannerConfig? = null,
     liveSectionCount: Int?,
     liveProjectCount: Int?,
     liveActivityCount: Int?,
@@ -286,9 +289,10 @@ fun PublicHomeScreen(
                             .fillMaxWidth()
                             .heightIn(min = 136.dp, max = 166.dp)
                     ) {
-                        JcbDrawableImage(
-                            drawableRes = R.drawable.img_jcb_hero,
-                            contentDescription = stringResource(R.string.cd_jcb_hero),
+                        JcbEditableBannerImage(
+                            imageDataUrl = heroBanner?.photoDataUrl,
+                            fallbackDrawableRes = R.drawable.img_jcb_hero,
+                            contentDescription = heroBanner?.title?.takeIf { it.isNotBlank() } ?: stringResource(R.string.cd_jcb_hero),
                             modifier = Modifier.fillMaxSize()
                         )
                         Box(
@@ -325,19 +329,29 @@ fun PublicHomeScreen(
                                     )
                                     Spacer(Modifier.width(4.dp))
                                     Text(
-                                        text = "Bondoukou • Région du Gontougo",
+                                        text = heroBanner?.eyebrow?.takeIf { it.isNotBlank() } ?: "Bondoukou • Région du Gontougo",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = Color.White
                                     )
                                 }
                             }
                             Text(
-                                text = stringResource(R.string.jcb_full_name),
+                                text = heroBanner?.title?.takeIf { it.isNotBlank() } ?: stringResource(R.string.jcb_full_name),
                                 style = MaterialTheme.typography.headlineMedium,
                                 color = Color.White,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
+                            val customHeroSub = heroBanner?.subtitle?.trim().orEmpty()
+                            if (customHeroSub.isNotBlank()) {
+                                Text(
+                                    text = customHeroSub,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = Color.White.copy(alpha = 0.88f),
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                             FlowRow(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalArrangement = Arrangement.spacedBy(8.dp)

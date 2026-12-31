@@ -75,6 +75,7 @@ import com.example.data.NewsItem
 import com.example.data.NewsStatus
 import com.example.data.PresidentMessage
 import com.example.data.PublicStats
+import com.example.data.SiteBannerConfig
 import com.example.data.UiState
 import com.example.data.formatFirebaseAuthError
 import com.example.data.reloadAndCheckEmailVerified
@@ -272,6 +273,7 @@ private fun JcbAppRoot(
         var publicStats by remember { mutableStateOf<PublicStats?>(null) }
         var publicBranding by remember { mutableStateOf<AppBranding?>(null) }
         var publicPresidentMsg by remember { mutableStateOf<PresidentMessage?>(null) }
+        var publicHeroBanner by remember { mutableStateOf<SiteBannerConfig?>(null) }
         var publicNews by remember { mutableStateOf<List<com.example.data.NewsItem>>(emptyList()) }
         DisposableEffect(Unit) {
             val databaseId = context.getString(R.string.firestore_database_id)
@@ -300,6 +302,14 @@ private fun JcbAppRoot(
                         null
                     }
                 }
+            val heroReg = db.collection("public_config").document("hero_banner")
+                .addSnapshotListener { snap, _ ->
+                    publicHeroBanner = if (snap != null && snap.exists()) {
+                        snap.toObject(SiteBannerConfig::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    } else {
+                        null
+                    }
+                }
             val newsReg = db.collection("news").whereEqualTo("status", "PUBLISHED")
                 .addSnapshotListener { snap, _ ->
                     publicNews = snap?.toObjects(com.example.data.NewsItem::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -310,6 +320,7 @@ private fun JcbAppRoot(
                 statsReg.remove()
                 brandReg.remove()
                 presReg.remove()
+                heroReg.remove()
                 newsReg.remove()
             }
         }
@@ -412,6 +423,7 @@ private fun JcbAppRoot(
                                 notificationsPaused = notificationsPaused,
                                 activities = emptyList(),
                                 presidentMessage = publicPresidentMsg,
+                                heroBanner = publicHeroBanner,
                                 liveSectionCount = null,
                                 liveProjectCount = null,
                                 liveActivityCount = null,
@@ -572,6 +584,9 @@ private fun AuthenticatedJcbWorkspace(
     val publicStats by vm.publicStats.collectAsStateWithLifecycle()
     val branding by vm.branding.collectAsStateWithLifecycle()
     val presidentMessage by vm.presidentMessage.collectAsStateWithLifecycle()
+    val heroBanner by vm.heroBanner.collectAsStateWithLifecycle()
+    val identityBanner by vm.identityBanner.collectAsStateWithLifecycle()
+    val projectsBanner by vm.projectsBanner.collectAsStateWithLifecycle()
     val allUsersState by vm.allUsers.collectAsStateWithLifecycle()
     val requestsState by vm.membershipRequests.collectAsStateWithLifecycle()
     val auditState by vm.auditLogs.collectAsStateWithLifecycle()
@@ -640,6 +655,9 @@ private fun AuthenticatedJcbWorkspace(
                     isSuperAdmin = isAdmin,
                     branding = branding,
                     presidentMessage = presidentMessage,
+                    heroBanner = heroBanner,
+                    identityBanner = identityBanner,
+                    projectsBanner = projectsBanner,
                     users = allUsers,
                     requests = requests,
                     sections = sections,
@@ -673,6 +691,9 @@ private fun AuthenticatedJcbWorkspace(
                     },
                     onSavePresidentMessage = { title, msg, sig, photo, removePhoto ->
                         vm.updatePresidentMessage(title, msg, sig, photo, removePhoto, actorName)
+                    },
+                    onSaveSiteBanner = { docId, eyebrow, title, subtitle, photo, removePhoto ->
+                        vm.updateSiteBanner(docId, eyebrow, title, subtitle, photo, removePhoto, actorName)
                     },
                     onUpdateBrandingLogo = { logoDataUrl -> vm.updateBrandingLogo(logoDataUrl, actorName) },
                     onResetBrandingLogo = { vm.resetBrandingLogo(actorName) },
@@ -780,6 +801,7 @@ private fun AuthenticatedJcbWorkspace(
                                 notificationsPaused = notificationsPaused,
                                 activities = activities,
                                 presidentMessage = presidentMessage,
+                                heroBanner = heroBanner,
                                 liveSectionCount = (sectionsState as? UiState.Success)?.data?.size,
                                 liveProjectCount = (projectsState as? UiState.Success)?.data?.size,
                                 liveActivityCount = (activitiesState as? UiState.Success)?.data?.size,
@@ -842,6 +864,7 @@ private fun AuthenticatedJcbWorkspace(
                                 memberName = actorName,
                                 defaultPhone = profile?.telephone.orEmpty(),
                                 memberSectionId = profile?.sectionId ?: "sec_bdk_centre",
+                                projectsBanner = projectsBanner,
                                 projects = projects,
                                 observeComments = { id -> vm.observeProjectComments(id) },
                                 onCreateProject = { t, phone, d, cat, loc, obj, res, needs, submit ->

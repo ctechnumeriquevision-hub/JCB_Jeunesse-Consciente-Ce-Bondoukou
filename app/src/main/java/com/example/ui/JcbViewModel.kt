@@ -21,6 +21,7 @@ import com.example.data.NewsStatus
 import com.example.data.NotificationItem
 import com.example.data.PaymentMethod
 import com.example.data.PresidentMessage
+import com.example.data.SiteBannerConfig
 import com.example.data.ProjectCategory
 import com.example.data.ProjectComment
 import com.example.data.ProjectInitiative
@@ -110,6 +111,18 @@ class JcbViewModel(
 
     val presidentMessage: StateFlow<PresidentMessage?> =
         repository.observePresidentMessage()
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null)
+
+    val heroBanner: StateFlow<SiteBannerConfig?> =
+        repository.observeSiteBanner("hero_banner")
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null)
+
+    val identityBanner: StateFlow<SiteBannerConfig?> =
+        repository.observeSiteBanner("identity_banner")
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null)
+
+    val projectsBanner: StateFlow<SiteBannerConfig?> =
+        repository.observeSiteBanner("projects_banner")
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null)
 
     val sections: StateFlow<UiState<List<Section>>> =
@@ -529,6 +542,26 @@ class JcbViewModel(
             title = title,
             message = message,
             signature = signature,
+            photoDataUrl = photoDataUrl,
+            removePhoto = removePhoto,
+            actorName = actorName
+        )
+    }
+
+    fun updateSiteBanner(
+        docId: String,
+        eyebrow: String?,
+        title: String,
+        subtitle: String?,
+        photoDataUrl: String?,
+        removePhoto: Boolean,
+        actorName: String
+    ) = runMutation("Photo et texte mis à jour sur la plateforme !") {
+        repository.updateSiteBanner(
+            docId = docId,
+            eyebrow = eyebrow,
+            title = title,
+            subtitle = subtitle,
             photoDataUrl = photoDataUrl,
             removePhoto = removePhoto,
             actorName = actorName

@@ -160,6 +160,13 @@ const state = {
   presidentExpanded: false,
   pendingPresidentPhotoUrl: null,
   removePresidentPhoto: false,
+  siteBanners: {
+    hero_banner: null,
+    identity_banner: null,
+    projects_banner: null,
+  },
+  pendingBannerPhotos: {},
+  removeBannerPhoto: {},
   selectedProjectId: null,
   projectComments: [],
   privateUnsubs: [],
@@ -478,6 +485,13 @@ onSnapshot(doc(db, "public_config", "president_message"), (snap) => {
   state.presidentMessage = snap.exists() ? snap.data() : null;
   if (state.tab === "home" || state.tab === "admin") render();
 }, () => {});
+
+["hero_banner", "identity_banner", "projects_banner"].forEach((bannerId) => {
+  onSnapshot(doc(db, "public_config", bannerId), (snap) => {
+    state.siteBanners[bannerId] = snap.exists() ? snap.data() : null;
+    if (["home", "about", "admin"].includes(state.tab)) render();
+  }, () => {});
+});
 
 const DEFAULT_APK_URL = "https://github.com/ctechnumeriquevision-hub/JCB_Jeunesse-Consciente-Ce-Bondoukou/releases/latest/download/JCB-Bondoukou.apk";
 
@@ -1685,17 +1699,22 @@ function renderHome() {
   const canExploreAll = hasAssignedRole();
   const apk = getApkDownloadInfo();
   const pubNews = state.news.filter((n) => getNewsStatus(n) === "PUBLISHED");
+  const heroB = state.siteBanners.hero_banner;
+  const heroImg = isSafeLogoUrl(heroB?.photoDataUrl) ? heroB.photoDataUrl : `${ASSETS}/img_jcb_hero.jpg`;
+  const heroEyebrow = (heroB?.eyebrow || "").trim() || "Jeunesse Consciente de Bondoukou";
+  const heroTitle = (heroB?.title || "").trim() || "La jeunesse en maturité";
+  const heroSub = (heroB?.subtitle || "").trim();
   return `
     <section class="hero hero-compact">
-      <img class="hero-bg-img" src="${esc(ASSETS)}/img_jcb_hero.jpg" alt="Jeunesse Consciente de Bondoukou" />
+      <img class="hero-bg-img" src="${esc(heroImg)}" alt="${esc(heroTitle)}" />
       <div class="hero-scrim"></div>
       <div class="hero-content">
-        <div class="eyebrow">Jeunesse Consciente de Bondoukou</div>
-        <h2>La jeunesse en maturité</h2>
+        <div class="eyebrow">${esc(heroEyebrow)}</div>
+        <h2>${esc(heroTitle)}</h2>
         <p>
           ${actor
             ? `Bienvenue, <strong>${esc(actor)}</strong>.`
-            : `Portail officiel de la jeunesse de Bondoukou et du Gontougo.`}
+            : esc(heroSub || "Portail officiel de la jeunesse de Bondoukou et du Gontougo.")}
         </p>
         <div class="hero-actions">
           ${state.user
@@ -1792,14 +1811,20 @@ function renderHome() {
 function renderAbout() {
   const canExploreAll = hasAssignedRole();
   const displayedBoard = state.board.length > 0 ? state.board : OFFICIAL_BOARD_ROLES;
+  const heroB = state.siteBanners.hero_banner;
+  const idB = state.siteBanners.identity_banner;
+  const projB = state.siteBanners.projects_banner;
+  const heroImg = isSafeLogoUrl(heroB?.photoDataUrl) ? heroB.photoDataUrl : `${ASSETS}/img_jcb_hero.jpg`;
+  const idImg = isSafeLogoUrl(idB?.photoDataUrl) ? idB.photoDataUrl : `${ASSETS}/img_jcb_community.jpg`;
+  const projImg = isSafeLogoUrl(projB?.photoDataUrl) ? projB.photoDataUrl : `${ASSETS}/img_jcb_project_eco.jpg`;
   return `
     <section class="hero">
-      <img class="hero-bg-img" src="${esc(ASSETS)}/img_jcb_hero.jpg" alt="Jeunesse Consciente de Bondoukou" />
+      <img class="hero-bg-img" src="${esc(heroImg)}" alt="${esc(heroB?.title || OFFICIAL_INFO.name)}" />
       <div class="hero-scrim"></div>
       <div class="hero-content">
-        <div class="eyebrow">À propos de l'association</div>
-        <h2>${esc(OFFICIAL_INFO.name)}</h2>
-        <p>« ${esc(OFFICIAL_INFO.motto)} » — Association apolitique pour le développement socioculturel, créée le ${esc(OFFICIAL_INFO.foundedDate)}.</p>
+        <div class="eyebrow">${esc((heroB?.eyebrow || "").trim() || "À propos de l'association")}</div>
+        <h2>${esc((heroB?.title || "").trim() || OFFICIAL_INFO.name)}</h2>
+        <p>${esc((heroB?.subtitle || "").trim() || `« ${OFFICIAL_INFO.motto} » — Association apolitique pour le développement socioculturel, créée le ${OFFICIAL_INFO.foundedDate}.`)}</p>
         <div class="hero-actions">
           <button type="button" class="btn btn-gold" data-go="home">← Retour à l'accueil</button>
           ${canExploreAll ? `<button type="button" class="btn btn-ghost-light" data-go-hub-docs="1">Statuts & Règlement</button>` : ""}
@@ -1808,9 +1833,10 @@ function renderAbout() {
     </section>
 
     <section class="card stack">
-      <span class="eyebrow">Objectifs officiels (Art. 3 Statuts & Art. 2 RI)</span>
-      <h3>Notre Identité — Histoire, Vision & Mission</h3>
-      <img class="card-banner" src="${esc(ASSETS)}/img_jcb_community.jpg" alt="Organisation et vie communautaire JCB" />
+      <span class="eyebrow">${esc((idB?.eyebrow || "").trim() || "Objectifs officiels (Art. 3 Statuts & Art. 2 RI)")}</span>
+      <h3>${esc((idB?.title || "").trim() || "Notre Identité — Histoire, Vision & Mission")}</h3>
+      <img class="card-banner" src="${esc(idImg)}" alt="${esc(idB?.title || "Organisation et vie communautaire JCB")}" />
+      ${(idB?.subtitle || "").trim() ? `<p class="muted">${esc(idB.subtitle.trim())}</p>` : ""}
       <ul class="official-list">
         ${OFFICIAL_VISION_POINTS.map((p) => `<li>${esc(p)}</li>`).join("")}
       </ul>
@@ -1843,10 +1869,10 @@ function renderAbout() {
     </section>
 
     <section class="card stack">
-      <span class="eyebrow">Cotisations, solidarité & repères</span>
-      <h3>Repères statutaires</h3>
-      <img class="card-banner" src="${esc(ASSETS)}/img_jcb_project_eco.jpg" alt="Initiatives et développement durable JCB" />
-      <p class="muted">Adhésion : 1 000 FCFA (membre actif) ou 2 000 FCFA (membre du Bureau Exécutif). Cotisation de réunion : 200 FCFA / membre, validée manuellement par la Trésorerie Générale.</p>
+      <span class="eyebrow">${esc((projB?.eyebrow || "").trim() || "Cotisations, solidarité & repères")}</span>
+      <h3>${esc((projB?.title || "").trim() || "Repères statutaires")}</h3>
+      <img class="card-banner" src="${esc(projImg)}" alt="${esc(projB?.title || "Initiatives et développement durable JCB")}" />
+      <p class="muted">${esc((projB?.subtitle || "").trim() || "Adhésion : 1 000 FCFA (membre actif) ou 2 000 FCFA (membre du Bureau Exécutif). Cotisation de réunion : 200 FCFA / membre, validée manuellement par la Trésorerie Générale.")}</p>
       <div class="kpi-mini-grid">
         ${KEY_FIGURES.map(([k, v]) => `<div class="kpi-mini"><span>${esc(k)}</span><strong>${esc(v)}</strong></div>`).join("")}
       </div>
@@ -2356,7 +2382,7 @@ function renderAdmin() {
     ["requests", `Demandes (${pendingReqs.length})`],
     ["members", `Membres (${state.allUsers.length})`],
     ...(state.isAdmin ? [
-      ["president", "Mot Président"],
+      ["president", "Photos & Textes"],
       ["branding", "Logo & Web"],
       ["board", `Bureau (${state.board.length})`],
     ] : []),
@@ -2540,6 +2566,88 @@ function renderAdmin() {
           </div>
         </form>
       </div>
+      ${[
+        {
+          id: "hero_banner",
+          heading: "Bannière d'accueil (Hero — App & Web)",
+          desc: "Remplace l'illustration de fond en haut de l'accueil (Android & Web) et de la page À propos (Web) par une vraie photo de vos séminaires.",
+          fallback: `${ASSETS}/img_jcb_hero.jpg`,
+          defaultEyebrow: "Bondoukou • Région du Gontougo",
+          defaultTitle: "Jeunesse Consciente de Bondoukou",
+          defaultSubtitle: "Portail officiel de la jeunesse de Bondoukou et du Gontougo.",
+        },
+        {
+          id: "identity_banner",
+          heading: "Bannière Identité & Vision (À propos Web)",
+          desc: "Remplace la photo par défaut de la section « Notre Identité — Histoire, Vision & Mission » sur la page À propos.",
+          fallback: `${ASSETS}/img_jcb_community.jpg`,
+          defaultEyebrow: "Objectifs officiels (Art. 3 Statuts & Art. 2 RI)",
+          defaultTitle: "Notre Identité — Histoire, Vision & Mission",
+          defaultSubtitle: "Découvrez l'histoire, les objectifs et la vision de la Jeunesse Consciente de Bondoukou.",
+        },
+        {
+          id: "projects_banner",
+          heading: "Bannière Projets & Développement (App & Web)",
+          desc: "Remplace la photo par défaut en haut de l'écran Projets (Android) et de la section Repères statutaires (Web).",
+          fallback: `${ASSETS}/img_jcb_project_eco.jpg`,
+          defaultEyebrow: "MODULE STRATÉGIQUE",
+          defaultTitle: "Projets & Initiatives",
+          defaultSubtitle: "De la soumission au bilan final pour le développement de Bondoukou.",
+        },
+      ].map((slot) => {
+        const b = state.siteBanners[slot.id];
+        const removed = Boolean(state.removeBannerPhoto[slot.id]);
+        const pending = state.pendingBannerPhotos[slot.id];
+        const pUrl = removed ? null : (isSafeLogoUrl(pending) ? pending : (isSafeLogoUrl(b?.photoDataUrl) ? b.photoDataUrl : null));
+        const img = pUrl || slot.fallback;
+        return `
+        <div class="card stack">
+          <div class="row-between">
+            <div>
+              <span class="eyebrow">Zone personnalisable</span>
+              <h3>${esc(slot.heading)}</h3>
+            </div>
+            ${b?.version ? `<span class="badge gold">v${esc(b.version)}</span>` : ""}
+          </div>
+          <p class="muted">${esc(slot.desc)}</p>
+          <div class="president-media zoomable" role="button" tabindex="0" data-zoom-img="${esc(img)}" data-zoom-alt="Aperçu ${esc(slot.heading)}">
+            <img class="news-media-bg" src="${esc(img)}" alt="" aria-hidden="true" />
+            <img class="news-media-fg" src="${esc(img)}" alt="Aperçu ${esc(slot.heading)}" />
+            <span class="news-zoom-hint" aria-hidden="true">🔍 Agrandir</span>
+          </div>
+          <form class="stack" data-banner-form="${esc(slot.id)}">
+            <div class="field" style="margin-bottom:0;">
+              <label>Photo réelle de séminaire (PNG, JPG ou WebP)</label>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+                <input type="file" data-banner-file="${esc(slot.id)}" accept="image/png,image/jpeg,image/webp" style="flex:1;min-width:200px;" />
+                ${pUrl ? `<button type="button" class="btn btn-outline" data-banner-reset="${esc(slot.id)}">Image par défaut</button>` : ""}
+              </div>
+            </div>
+            <div class="field" style="margin-bottom:0;">
+              <label>Ou coller une URL HTTPS d'image</label>
+              <div style="display:flex;gap:8px;">
+                <input type="url" data-banner-url="${esc(slot.id)}" placeholder="https://..." value="${esc(b?.photoDataUrl?.startsWith("https://") && !removed ? b.photoDataUrl : "")}" />
+                <button type="button" class="btn btn-outline" data-banner-preview="${esc(slot.id)}">Aperçu</button>
+              </div>
+            </div>
+            <div class="field" style="margin-bottom:0;">
+              <label>Sur-titre / Badge</label>
+              <input name="eyebrow" maxlength="120" value="${esc((b?.eyebrow || "").trim() || slot.defaultEyebrow)}" />
+            </div>
+            <div class="field" style="margin-bottom:0;">
+              <label>Titre *</label>
+              <input name="title" required minlength="2" maxlength="160" value="${esc((b?.title || "").trim() || slot.defaultTitle)}" />
+            </div>
+            <div class="field" style="margin-bottom:0;">
+              <label>Texte / Sous-titre</label>
+              <textarea name="subtitle" rows="3" maxlength="600">${esc((b?.subtitle || "").trim() || slot.defaultSubtitle)}</textarea>
+            </div>
+            <div class="news-actions">
+              <button type="submit" class="btn btn-primary">Enregistrer cette zone</button>
+            </div>
+          </form>
+        </div>`;
+      }).join("")}
     `;
   } else if (state.adminSub === "news") {
     body = renderNewsPublisherCard({ idPrefix: "adminNews", isMod: true }) + (
@@ -3587,6 +3695,79 @@ function render() {
       }
     });
   }
+
+  // Admin editable site banners (Hero, Identité, Projets)
+  main.querySelectorAll("[data-banner-file]").forEach((inputEl) => {
+    inputEl.addEventListener("change", async () => {
+      const slotId = inputEl.dataset.bannerFile;
+      const f = inputEl.files?.[0];
+      if (!f) return;
+      try {
+        state.pendingBannerPhotos[slotId] = await compressAnnouncementImage(f);
+        state.removeBannerPhoto[slotId] = false;
+        showToast("Photo prête à être enregistrée.");
+        render();
+      } catch (err) {
+        showToast(err.message);
+      }
+    });
+  });
+  main.querySelectorAll("[data-banner-preview]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const slotId = btn.dataset.bannerPreview;
+      const val = main.querySelector(`[data-banner-url="${slotId}"]`)?.value.trim() || "";
+      if (!val.startsWith("https://")) return showToast("L'URL doit commencer par https://");
+      state.pendingBannerPhotos[slotId] = val;
+      state.removeBannerPhoto[slotId] = false;
+      render();
+    });
+  });
+  main.querySelectorAll("[data-banner-reset]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const slotId = btn.dataset.bannerReset;
+      delete state.pendingBannerPhotos[slotId];
+      state.removeBannerPhoto[slotId] = true;
+      showToast("L'image par défaut sera restaurée lors de l'enregistrement.");
+      render();
+    });
+  });
+  main.querySelectorAll("[data-banner-form]").forEach((formEl) => {
+    formEl.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      if (!state.isAdmin) return showToast("Action réservée à l'administrateur.");
+      const slotId = formEl.dataset.bannerForm;
+      const fd = new FormData(formEl);
+      const eyebrow = String(fd.get("eyebrow") || "").trim().slice(0, 120);
+      const title = String(fd.get("title") || "").trim().slice(0, 160);
+      const subtitle = String(fd.get("subtitle") || "").trim().slice(0, 600);
+      if (title.length < 2) return showToast("Le titre doit contenir au moins 2 caractères.");
+      const existing = state.siteBanners[slotId];
+      const removed = Boolean(state.removeBannerPhoto[slotId]);
+      const pending = state.pendingBannerPhotos[slotId];
+      const finalPhoto = removed
+        ? ""
+        : (isSafeLogoUrl(pending) ? pending : (isSafeLogoUrl(existing?.photoDataUrl) ? existing.photoDataUrl : ""));
+      const actorName = (state.profile ? `${state.profile.prenoms} ${state.profile.nom}`.trim() : (state.user?.displayName || "Admin JCB")).slice(0, 120);
+      const payload = {
+        title,
+        version: (existing?.version ?? 0) + 1,
+        updatedBy: actorName,
+        updatedAt: serverTimestamp(),
+      };
+      if (eyebrow) payload.eyebrow = eyebrow;
+      if (subtitle) payload.subtitle = subtitle;
+      if (finalPhoto) payload.photoDataUrl = finalPhoto;
+      try {
+        await setDoc(doc(db, "public_config", slotId), payload);
+        delete state.pendingBannerPhotos[slotId];
+        delete state.removeBannerPhoto[slotId];
+        showToast("Photo et texte mis à jour sur toute la plateforme !");
+        render();
+      } catch (err) {
+        showActionErr("Bannière", err);
+      }
+    });
+  });
 
   // News composer wiring (Admin Annonces + Hub Actualités for SG & Chargé de Com)
   ["adminNews", "hubNews"].forEach((prefix) => {

@@ -75,7 +75,9 @@ import com.example.data.ProjectCategory
 import com.example.data.ProjectComment
 import com.example.data.ProjectInitiative
 import com.example.data.ProjectStatus
+import com.example.data.SiteBannerConfig
 import com.example.ui.components.JcbDrawableImage
+import com.example.ui.components.JcbEditableBannerImage
 import com.example.ui.components.JcbEmptyState
 import com.example.ui.components.JcbStatusBadge
 import com.example.ui.theme.JcbForestDark
@@ -91,6 +93,7 @@ fun ProjectsScreen(
     memberName: String,
     defaultPhone: String,
     memberSectionId: String,
+    projectsBanner: SiteBannerConfig? = null,
     projects: List<ProjectInitiative>,
     observeComments: (String) -> Flow<List<ProjectComment>>,
     onCreateProject: (title: String, authorPhone: String?, desc: String, cat: ProjectCategory, locality: String, objectives: String, results: String, needs: String, submitNow: Boolean) -> Unit,
@@ -119,9 +122,10 @@ fun ProjectsScreen(
                         .fillMaxWidth()
                         .aspectRatio(16f / 7.5f)
                 ) {
-                    JcbDrawableImage(
-                        drawableRes = R.drawable.img_jcb_project_eco,
-                        contentDescription = stringResource(R.string.cd_jcb_eco_project),
+                    JcbEditableBannerImage(
+                        imageDataUrl = projectsBanner?.photoDataUrl,
+                        fallbackDrawableRes = R.drawable.img_jcb_project_eco,
+                        contentDescription = projectsBanner?.title?.takeIf { it.isNotBlank() } ?: stringResource(R.string.cd_jcb_eco_project),
                         modifier = Modifier.fillMaxSize()
                     )
                     Box(
@@ -139,10 +143,18 @@ fun ProjectsScreen(
                             .padding(18.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        Text("MODULE STRATÉGIQUE", style = MaterialTheme.typography.labelMedium, color = JcbGold)
-                        Text("Projets & Initiatives", style = MaterialTheme.typography.headlineLarge, color = Color.White)
                         Text(
-                            "De la soumission au bilan final pour le développement de Bondoukou.",
+                            projectsBanner?.eyebrow?.takeIf { it.isNotBlank() } ?: "MODULE STRATÉGIQUE",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = JcbGold
+                        )
+                        Text(
+                            projectsBanner?.title?.takeIf { it.isNotBlank() } ?: "Projets & Initiatives",
+                            style = MaterialTheme.typography.headlineLarge,
+                            color = Color.White
+                        )
+                        Text(
+                            projectsBanner?.subtitle?.takeIf { it.isNotBlank() } ?: "De la soumission au bilan final pour le développement de Bondoukou.",
                             style = MaterialTheme.typography.bodySmall,
                             color = Color.White.copy(alpha = 0.9f)
                         )

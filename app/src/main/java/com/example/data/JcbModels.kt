@@ -441,6 +441,19 @@ data class PresidentMessage(
 
 @Keep
 @IgnoreExtraProperties
+data class SiteBannerConfig(
+    @DocumentId val id: String = "",
+    val eyebrow: String? = null,
+    val title: String = "",
+    val subtitle: String? = null,
+    val photoDataUrl: String? = null,
+    val version: Long = 0L,
+    val updatedBy: String? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
 data class AppUpdateInfo(
     @DocumentId val id: String = "",
     val versionCode: Long = 0L,

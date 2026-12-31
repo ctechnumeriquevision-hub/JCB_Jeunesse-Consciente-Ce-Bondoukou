@@ -1,8 +1,8 @@
 {
-  "versionCode": 3,
-  "versionName": "1.2.0",
+  "versionCode": 4,
+  "versionName": "1.3.0",
   "releaseDate": "2026-12-31",
-  "releaseNotes": "Accueil allégé sur Web et Android : la grande bannière d'alertes a été supprimée et déplacée dans une icône de cloche compacte dans l'en-tête avec compteur de notifications, activation des alertes et lecture rapide.",
+  "releaseNotes": "Remplacement complet des photos IA : l'administrateur peut désormais remplacer la photo, le badge, le titre et le texte de chaque bannière (Accueil, Identité & Vision, Projets & Développement, et Mot du Président) avec de vraies photos de séminaires synchronisées sur Web et Android.",
   "apkUrl": "https://github.com/ctechnumeriquevision-hub/JCB_Jeunesse-Consciente-Ce-Bondoukou/releases/latest/download/JCB-Bondoukou.apk",
   "releasesUrl": "https://github.com/ctechnumeriquevision-hub/JCB_Jeunesse-Consciente-Ce-Bondoukou/releases/latest",
   "mandatory": false

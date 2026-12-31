@@ -182,6 +182,79 @@ class JcbRepository(
                 emit(null)
             }
 
+    fun observeSiteBanner(docId: String): Flow<SiteBannerConfig?> =
+        db.collection("public_config").document(docId).snapshots()
+            .map { snap -> if (snap.exists()) snap.toObject(SiteBannerConfig::class.java, estimate) else null }
+            .catch { error ->
+                val fsErr = generateSequence(error) { it.cause }
+                    .filterIsInstance<FirebaseFirestoreException>()
+                    .firstOrNull()
+                if (fsErr == null && error is CancellationException) throw error
+                emit(null)
+            }
+
+    suspend fun updateSiteBanner(
+        docId: String,
+        eyebrow: String?,
+        title: String,
+        subtitle: String?,
+        photoDataUrl: String?,
+        removePhoto: Boolean,
+        actorName: String
+    ): Result<Unit> {
+        val adminUid = try { requireUserId() } catch (e: Exception) { return Result.failure(e) }
+        return try {
+            require(docId in setOf("hero_banner", "identity_banner", "projects_banner")) { "Section invalide." }
+            val cleanTitle = title.trim()
+            val cleanEyebrow = eyebrow?.trim()?.takeIf { it.isNotBlank() }?.take(120)
+            val cleanSubtitle = subtitle?.trim()?.takeIf { it.isNotBlank() }?.take(600)
+            require(cleanTitle.length in 2..160) { "Le titre doit contenir entre 2 et 160 caractères." }
+
+            val docRef = db.collection("public_config").document(docId)
+            val currentSnap = docRef.get().await()
+            val currentVersion = currentSnap.getLong("version") ?: 0L
+            val existingPhoto = currentSnap.getString("photoDataUrl")
+
+            val finalPhoto = when {
+                removePhoto -> null
+                !photoDataUrl.isNullOrBlank() -> photoDataUrl.trim()
+                else -> existingPhoto
+            }
+            if (finalPhoto != null) {
+                require(finalPhoto.length <= 300_000) { "La photo est trop volumineuse (max 280 Ko)." }
+                val validData = Regex("^data:image/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$").matches(finalPhoto)
+                val validHttps = finalPhoto.startsWith("https://")
+                require(validData || validHttps) { "Format de photo invalide. Utilisez une image PNG/JPG ou un lien HTTPS." }
+            }
+
+            val payload = linkedMapOf<String, Any>(
+                "title" to cleanTitle,
+                "version" to (currentVersion + 1L),
+                "updatedBy" to actorName.trim().take(120),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (cleanEyebrow != null) payload["eyebrow"] = cleanEyebrow
+            if (cleanSubtitle != null) payload["subtitle"] = cleanSubtitle
+            if (finalPhoto != null) payload["photoDataUrl"] = finalPhoto
+
+            docRef.set(payload).await()
+            logAudit(
+                actorId = adminUid,
+                actorName = actorName,
+                action = "SITE_BANNER_UPDATED",
+                targetType = "public_config",
+                targetId = docId,
+                details = "Mise à jour bannière ($docId) : $cleanTitle"
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "public_config/$docId")
+            Result.failure(e)
+        }
+    }
+
     suspend fun updatePresidentMessage(
         title: String,
         message: String,

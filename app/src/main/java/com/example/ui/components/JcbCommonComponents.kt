@@ -219,6 +219,42 @@ fun JcbAnimatedLogo(
 }
 
 @Composable
+fun JcbEditableBannerImage(
+    imageDataUrl: String?,
+    fallbackDrawableRes: Int,
+    contentDescription: String,
+    modifier: Modifier = Modifier,
+    contentScale: ContentScale = ContentScale.Crop
+) {
+    val clean = imageDataUrl?.trim().orEmpty()
+    val decodedBitmap = remember(clean) {
+        if (clean.startsWith("data:image/")) LogoImageEncoder.decodeDataUrl(clean) else null
+    }
+    when {
+        decodedBitmap != null -> Image(
+            bitmap = decodedBitmap.asImageBitmap(),
+            contentDescription = contentDescription,
+            contentScale = contentScale,
+            modifier = modifier
+        )
+        clean.startsWith("https://") -> AsyncImage(
+            model = clean,
+            contentDescription = contentDescription,
+            contentScale = contentScale,
+            placeholder = painterResource(fallbackDrawableRes),
+            error = painterResource(fallbackDrawableRes),
+            modifier = modifier
+        )
+        else -> JcbDrawableImage(
+            drawableRes = fallbackDrawableRes,
+            contentDescription = contentDescription,
+            contentScale = contentScale,
+            modifier = modifier
+        )
+    }
+}
+
+@Composable
 fun JcbNewsImage(
     imageDataUrl: String?,
     contentDescription: String,
