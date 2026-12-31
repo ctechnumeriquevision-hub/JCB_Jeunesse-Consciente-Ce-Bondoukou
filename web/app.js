@@ -155,9 +155,16 @@ const state = {
   pendingLogoDataUrl: null,
   pendingNewsImageUrl: null,
   editingNewsId: null,
+  editingSectionId: null,
+  presidentMessage: null,
+  presidentExpanded: false,
+  pendingPresidentPhotoUrl: null,
+  removePresidentPhoto: false,
   selectedProjectId: null,
   projectComments: [],
   privateUnsubs: [],
+  privModUnsubs: [],
+  privModTier: null,
   newsUnsubs: [],
   newsTier: null,
   projectsUnsubs: [],
@@ -170,7 +177,209 @@ const state = {
   tickerKey: "",
   appUpdate: null,
   githubVersion: null,
+  notifPaused: localStorage.getItem("jcb_notif_paused") === "1",
+  notifPerm: (typeof window !== "undefined" && "Notification" in window) ? Notification.permission : "unsupported",
 };
+
+// JCB Web Notifications + 20-minute Unread Announcement Reminder Engine
+const REMINDER_INTERVAL_MS = 20 * 60 * 1000;
+const SEEN_NEWS_STORAGE_KEY = "jcb_seen_news_ids";
+const REMINDED_AT_STORAGE_KEY = "jcb_news_reminded_at";
+const NOTIF_SENT_STORAGE_KEY = "jcb_notif_notified_ids";
+
+function loadJsonStorage(key, fallback) {
+  try {
+    const raw = localStorage.getItem(key);
+    return raw ? JSON.parse(raw) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function saveJsonStorage(key, value) {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch {}
+}
+
+function getSeenNewsSet() {
+  return new Set(loadJsonStorage(SEEN_NEWS_STORAGE_KEY, []));
+}
+
+function isNewsSeen(newsId) {
+  return Boolean(newsId && getSeenNewsSet().has(newsId));
+}
+
+function markNewsSeen(newsId) {
+  if (!newsId) return;
+  const set = getSeenNewsSet();
+  if (!set.has(newsId)) {
+    set.add(newsId);
+    saveJsonStorage(SEEN_NEWS_STORAGE_KEY, Array.from(set).slice(-300));
+  }
+  const map = loadJsonStorage(REMINDED_AT_STORAGE_KEY, {});
+  if (map[newsId]) {
+    delete map[newsId];
+    saveJsonStorage(REMINDED_AT_STORAGE_KEY, map);
+  }
+}
+
+function markAllNewsSeen() {
+  const set = getSeenNewsSet();
+  state.news.filter((n) => getNewsStatus(n) === "PUBLISHED").forEach((n) => set.add(n.id));
+  saveJsonStorage(SEEN_NEWS_STORAGE_KEY, Array.from(set).slice(-300));
+  saveJsonStorage(REMINDED_AT_STORAGE_KEY, {});
+  render();
+  showToast("Toutes les annonces ont été marquées comme vues.");
+}
+
+function getUnseenPublishedNews() {
+  const seen = getSeenNewsSet();
+  return state.news.filter((n) => getNewsStatus(n) === "PUBLISHED" && !seen.has(n.id));
+}
+
+function getNotificationLogoUrl() {
+  const raw = state.branding?.logoDataUrl;
+  if (isSafeLogoUrl(raw)) return raw;
+  try {
+    return new URL(`${ASSETS}/icon-192.png`, window.location.href).href;
+  } catch {
+    return `${ASSETS}/icon-192.png`;
+  }
+}
+
+function getNotificationBadgeUrl() {
+  try {
+    return new URL(`${ASSETS}/icon-192.png`, window.location.href).href;
+  } catch {
+    return `${ASSETS}/icon-192.png`;
+  }
+}
+
+async function showJcbWebNotification(title, body, { newsId = "", tag = "jcb-alert", image = "" } = {}) {
+  if (typeof window === "undefined" || !("Notification" in window)) return false;
+  state.notifPerm = Notification.permission;
+  if (Notification.permission !== "granted") return false;
+  const fullTitle = title.startsWith("JCB") ? title : `JCB • ${title}`;
+  const icon = getNotificationLogoUrl();
+  const badge = getNotificationBadgeUrl();
+  const options = {
+    body: String(body || "").slice(0, 220),
+    icon,
+    badge,
+    tag,
+    renotify: true,
+    data: { newsId },
+  };
+  if (isSafeLogoUrl(image)) options.image = image;
+  try {
+    if ("serviceWorker" in navigator) {
+      const reg = await Promise.race([
+        navigator.serviceWorker.ready,
+        new Promise((resolve) => setTimeout(() => resolve(null), 900)),
+      ]);
+      if (reg && typeof reg.showNotification === "function") {
+        await reg.showNotification(fullTitle, options);
+        return true;
+      }
+    }
+  } catch {}
+  try {
+    const n = new Notification(fullTitle, options);
+    n.onclick = () => {
+      window.focus();
+      if (newsId) {
+        const found = state.news.find((x) => x.id === newsId);
+        if (found) openNewsDetailModal(found);
+      }
+      n.close();
+    };
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function requestWebNotificationPermission() {
+  if (typeof window === "undefined" || !("Notification" in window)) {
+    showToast("Votre navigateur ne prend pas en charge les notifications.");
+    return;
+  }
+  try {
+    const res = await Notification.requestPermission();
+    state.notifPerm = res;
+    if (res === "granted") {
+      state.notifPaused = false;
+      localStorage.setItem("jcb_notif_paused", "0");
+      showToast("Notifications JCB activées (rappel auto toutes les 20 min) !");
+      await showJcbWebNotification(
+        "Notifications JCB activées",
+        "Vous recevrez les annonces JCB avec un rappel automatique toutes les 20 minutes tant qu'elles ne sont pas vues.",
+        { tag: "jcb-welcome" }
+      );
+      await dispatchUnseenNewsReminders(true);
+    } else if (res === "denied") {
+      showToast("Notifications bloquées dans les paramètres du navigateur.");
+    }
+    render();
+  } catch (err) {
+    console.warn("Notification permission error:", err);
+  }
+}
+
+async function dispatchUnseenNewsReminders(includeFirstTime = true) {
+  if (state.notifPaused || typeof window === "undefined" || !("Notification" in window)) return;
+  state.notifPerm = Notification.permission;
+  if (Notification.permission !== "granted") return;
+  const unseen = getUnseenPublishedNews();
+  if (unseen.length === 0) return;
+
+  const map = loadJsonStorage(REMINDED_AT_STORAGE_KEY, {});
+  const now = Date.now();
+  let dispatched = 0;
+
+  for (const item of unseen) {
+    const lastTs = Number(map[item.id] || 0);
+    const isFirst = lastTs === 0;
+    const dueForReminder = !isFirst && (now - lastTs >= REMINDER_INTERVAL_MS);
+    if ((isFirst && includeFirstTime) || dueForReminder) {
+      if (dispatched < 2) {
+        const prefix = isFirst ? "Nouvelle annonce" : "Rappel (non vue)";
+        const ok = await showJcbWebNotification(
+          `${prefix} : ${item.title || "Communication officielle"}`,
+          item.summary || item.content || "Appuyez pour lire l'annonce officielle de la JCB.",
+          {
+            newsId: item.id,
+            tag: `jcb-news-${item.id}`,
+            image: isSafeLogoUrl(item.imageDataUrl) ? item.imageDataUrl : "",
+          }
+        );
+        if (ok) dispatched += 1;
+      }
+      map[item.id] = now;
+    }
+  }
+  saveJsonStorage(REMINDED_AT_STORAGE_KEY, map);
+}
+
+async function dispatchNewMemberNotifications() {
+  if (state.notifPaused || !state.user || typeof window === "undefined" || !("Notification" in window)) return;
+  if (Notification.permission !== "granted") return;
+  const sent = new Set(loadJsonStorage(NOTIF_SENT_STORAGE_KEY, []));
+  const mine = state.notifications.filter((n) =>
+    (n.targetUserId === "ALL" || n.targetUserId === state.user?.uid) &&
+    !state.readNotifIds.has(n.id) &&
+    !sent.has(n.id)
+  );
+  if (mine.length === 0) return;
+  for (const n of mine.slice(0, 2)) {
+    await showJcbWebNotification(n.title || "Information officielle", n.message || "", {
+      tag: `jcb-notif-${n.id}`,
+    });
+  }
+  mine.forEach((n) => sent.add(n.id));
+  saveJsonStorage(NOTIF_SENT_STORAGE_KEY, Array.from(sent).slice(-200));
+}
 
 // Helpers
 function esc(v) {
@@ -265,6 +474,11 @@ onSnapshot(doc(db, "public_stats", "summary"), (snap) => {
   console.warn("Public stats listener error:", err);
 });
 
+onSnapshot(doc(db, "public_config", "president_message"), (snap) => {
+  state.presidentMessage = snap.exists() ? snap.data() : null;
+  if (state.tab === "home" || state.tab === "admin") render();
+}, () => {});
+
 const DEFAULT_APK_URL = "https://github.com/ctechnumeriquevision-hub/JCB_Jeunesse-Consciente-Ce-Bondoukou/releases/latest/download/JCB-Bondoukou.apk";
 
 function getApkDownloadInfo() {
@@ -334,6 +548,10 @@ function canModerateNews() {
   if (state.isAdmin) return true;
   if (!state.profile || state.profile.status !== "ACTIVE") return false;
   return ["SECRETARY_GENERAL", "DEPUTY_SECRETARY_GENERAL", "PRESIDENT", "SUPER_ADMIN"].includes(state.profile.role);
+}
+
+function canAccessConsole() {
+  return Boolean(state.isAdmin || canModerateNews());
 }
 
 function isCommOfficer() {
@@ -438,15 +656,21 @@ function syncNavVisibility() {
   if (!full && restricted.has(state.tab)) {
     state.tab = "home";
   }
-  document.querySelectorAll("#desktopNav [data-tab], #bottomNav [data-tab]").forEach((btn) => {
+  document.querySelectorAll("#desktopNav [data-tab]").forEach((btn) => {
     const t = btn.dataset.tab;
     const hide = restricted.has(t) && !full;
     btn.classList.toggle("hidden", hide);
     btn.classList.toggle("active", t === state.tab);
   });
+  document.querySelectorAll("#bottomNav [data-tab]").forEach((btn) => {
+    const t = btn.dataset.tab;
+    const hide = (restricted.has(t) && !full) || (t === "about" && full);
+    btn.classList.toggle("hidden", hide);
+    btn.classList.toggle("active", t === state.tab);
+  });
   const bottomNav = document.getElementById("bottomNav");
   if (bottomNav) {
-    bottomNav.dataset.cols = full ? "5" : "3";
+    bottomNav.dataset.cols = full ? "5" : "4";
   }
   syncFooter();
   syncAnnouncementBar();
@@ -515,6 +739,7 @@ function attachNewsListeners(force = false) {
     track(onSnapshot(collection(db, "news"), (s) => {
       state.news = sortNewsList(s.docs.map((d) => ({ id: d.id, ...d.data() })));
       render();
+      setTimeout(() => dispatchUnseenNewsReminders(true), 200);
     }, onDbError("actualités")));
   } else if (tier === "comm" && state.user) {
     let pub = [];
@@ -524,6 +749,7 @@ function attachNewsListeners(force = false) {
       [...pub, ...own].forEach((n) => m.set(n.id, n));
       state.news = sortNewsList(Array.from(m.values()));
       render();
+      setTimeout(() => dispatchUnseenNewsReminders(true), 200);
     };
     track(onSnapshot(query(collection(db, "news"), where("status", "==", "PUBLISHED")), (s) => {
       pub = s.docs.map((d) => ({ id: d.id, ...d.data() }));
@@ -537,6 +763,7 @@ function attachNewsListeners(force = false) {
     track(onSnapshot(query(collection(db, "news"), where("status", "==", "PUBLISHED")), (s) => {
       state.news = sortNewsList(s.docs.map((d) => ({ id: d.id, ...d.data() })));
       render();
+      setTimeout(() => dispatchUnseenNewsReminders(true), 200);
     }, () => {}));
   }
 }
@@ -568,9 +795,57 @@ function attachProjectsListener(force = false) {
   }, onDbError(tier === "be" ? "projets (Bureau Exécutif)" : "mes requêtes de projet")));
 }
 
+function clearPrivModListeners() {
+  state.privModUnsubs.forEach((u) => u());
+  state.privModUnsubs = [];
+  state.privModTier = null;
+}
+
+function attachModConsoleListeners(user, force = false) {
+  if (!user) {
+    clearPrivModListeners();
+    return;
+  }
+  const mod = canAccessConsole();
+  if (!force && state.privModTier === mod && state.privModUnsubs.length > 0) return;
+  clearPrivModListeners();
+  state.privModTier = mod;
+  const trackMod = (u) => state.privModUnsubs.push(u);
+
+  if (mod) {
+    trackMod(onSnapshot(collection(db, "users"), (s) => {
+      state.allUsers = s.docs.map((d) => ({ id: d.id, ...d.data() }));
+      render();
+    }, onDbError("membres")));
+    trackMod(onSnapshot(collection(db, "membership_requests"), (s) => {
+      state.requests = s.docs.map((d) => ({ id: d.id, ...d.data() }));
+      render();
+    }, onDbError("demandes")));
+    trackMod(onSnapshot(collection(db, "audit_logs"), (s) => {
+      state.auditLogs = s.docs.map((d) => ({ id: d.id, ...d.data() }));
+      render();
+    }, onDbError("audit")));
+    trackMod(onSnapshot(collection(db, "notifications"), (s) => {
+      state.notifications = s.docs.map((d) => ({ id: d.id, ...d.data() }));
+      render();
+      setTimeout(() => dispatchNewMemberNotifications(), 200);
+    }, onDbError("notifications")));
+  } else {
+    state.allUsers = [];
+    state.requests = [];
+    state.auditLogs = [];
+    trackMod(onSnapshot(query(collection(db, "notifications"), where("targetUserId", "in", ["ALL", user.uid])), (s) => {
+      state.notifications = s.docs.map((d) => ({ id: d.id, ...d.data() }));
+      render();
+      setTimeout(() => dispatchNewMemberNotifications(), 200);
+    }, onDbError("notifications")));
+  }
+}
+
 function clearPrivateListeners() {
   state.privateUnsubs.forEach((u) => u());
   state.privateUnsubs = [];
+  clearPrivModListeners();
   clearProjectsListeners();
   if (state.commentUnsub) {
     state.commentUnsub();
@@ -597,6 +872,7 @@ function attachPrivateListeners(user, isAdmin) {
     state.profile = s.exists() ? { id: s.id, ...s.data() } : null;
     attachNewsListeners(false);
     attachProjectsListener(false);
+    attachModConsoleListeners(user, false);
     render();
   }, onDbError("profil")));
   track(onSnapshot(collection(db, "sections"), (s) => {
@@ -609,6 +885,7 @@ function attachPrivateListeners(user, isAdmin) {
   }, onDbError("bureau")));
   attachNewsListeners(true);
   attachProjectsListener(true);
+  attachModConsoleListeners(user, true);
   track(onSnapshot(collection(db, "activities"), (s) => {
     state.activities = s.docs.map((d) => ({ id: d.id, ...d.data() }));
     render();
@@ -629,30 +906,6 @@ function attachPrivateListeners(user, isAdmin) {
     state.contributions = s.docs.map((d) => ({ id: d.id, ...d.data() }));
     render();
   }, onDbError("cotisations")));
-
-  if (isAdmin) {
-    track(onSnapshot(collection(db, "users"), (s) => {
-      state.allUsers = s.docs.map((d) => ({ id: d.id, ...d.data() }));
-      render();
-    }, onDbError("membres")));
-    track(onSnapshot(collection(db, "membership_requests"), (s) => {
-      state.requests = s.docs.map((d) => ({ id: d.id, ...d.data() }));
-      render();
-    }, onDbError("demandes")));
-    track(onSnapshot(collection(db, "audit_logs"), (s) => {
-      state.auditLogs = s.docs.map((d) => ({ id: d.id, ...d.data() }));
-      render();
-    }, onDbError("audit")));
-    track(onSnapshot(collection(db, "notifications"), (s) => {
-      state.notifications = s.docs.map((d) => ({ id: d.id, ...d.data() }));
-      render();
-    }, onDbError("notifications")));
-  } else {
-    track(onSnapshot(query(collection(db, "notifications"), where("targetUserId", "in", ["ALL", user.uid])), (s) => {
-      state.notifications = s.docs.map((d) => ({ id: d.id, ...d.data() }));
-      render();
-    }, onDbError("notifications")));
-  }
 
   track(onSnapshot(collection(db, "users", user.uid, "read_notifications"), (s) => {
     state.readNotifIds = new Set(s.docs.map((d) => d.id));
@@ -741,7 +994,7 @@ document.getElementById("headerAuthBtn").addEventListener("click", async () => {
 
 async function openAdminConsole() {
   if (!state.user) {
-    showToast("Connectez-vous avec votre compte administrateur.");
+    showToast("Connectez-vous avec votre compte autorisé.");
     openAuthPortal("login");
     return;
   }
@@ -749,25 +1002,25 @@ async function openAdminConsole() {
     await state.user.reload();
     await state.user.getIdToken(true);
     state.isAdmin = await checkIsAdmin(state.user);
-    if (state.isAdmin) {
-      attachPrivateListeners(state.user, true);
+    if (canAccessConsole()) {
+      attachModConsoleListeners(state.user, true);
     }
   } catch (err) {
     console.warn("Admin refresh error:", err);
   }
-  if (!state.isAdmin) {
+  if (!canAccessConsole()) {
     if ((state.user.email || "").toLowerCase() === ADMIN_EMAIL.toLowerCase() && !state.user.emailVerified) {
       showToast("E-mail administrateur non vérifié. Cliquez sur le lien reçu par e-mail puis appuyez sur « J'ai vérifié mon e-mail ».");
       setTab("profile");
       return;
     }
-    showToast("Accès réservé aux administrateurs vérifiés.");
+    showToast("Accès réservé à l'Administrateur et au Secrétaire Général.");
     return;
   }
   const next = state.tab === "admin" ? "home" : "admin";
   setTab(next);
   window.scrollTo({ top: 0, behavior: "smooth" });
-  showToast(next === "admin" ? "Console administrateur ouverte." : "Console administrateur fermée.");
+  showToast(next === "admin" ? (state.isAdmin ? "Console administrateur ouverte." : "Console Secrétariat Général ouverte.") : "Console fermée.");
 }
 
 // Reliable hidden Admin triggers (zero visible Admin button on Web):
@@ -827,7 +1080,7 @@ function setTab(tab) {
 }
 
 async function syncPublicStats() {
-  if (!state.isAdmin) return;
+  if (!canAccessConsole()) return;
   try {
     const [sec, proj, act, nws, usr] = await Promise.all([
       getDocs(collection(db, "sections")),
@@ -1016,6 +1269,9 @@ function ensureNewsDetailModal() {
 
 function openNewsDetailModal(newsItem) {
   if (!newsItem) return;
+  const wasUnseen = !isNewsSeen(newsItem.id);
+  markNewsSeen(newsItem.id);
+  if (wasUnseen) render();
   const modal = ensureNewsDetailModal();
   const mediaWrap = modal.querySelector("#newsModalMedia");
   if (isSafeLogoUrl(newsItem.imageDataUrl)) {
@@ -1169,12 +1425,109 @@ function liveCounter(kind) {
   return "—";
 }
 
+function renderPresidentMessageCard() {
+  const pm = state.presidentMessage;
+  const title = (pm?.title || "").trim() || "Bâtir ensemble l'avenir de Bondoukou";
+  const message = (pm?.message || "").trim() ||
+    "Chers membres et partenaires de la Jeunesse Consciente de Bondoukou, notre engagement collectif repose sur l'unité, la formation, le travail et la solidarité. Chaque rencontre, chaque cotisation et chaque projet contribuent à faire rayonner notre jeunesse dans le Gontougo.";
+  const signature = (pm?.signature || "").trim() || "La Présidence — JCB Bondoukou";
+  const customPhoto = isSafeLogoUrl(pm?.photoDataUrl) ? pm.photoDataUrl : null;
+  const photoSrc = customPhoto || `${ASSETS}/img_jcb_community.jpg`;
+  const isLong = message.length > 170 || message.includes("\n");
+  const clampedClass = !state.presidentExpanded && isLong ? "clamped" : "";
+  return `
+    <section class="card president-card">
+      <div class="president-media zoomable" role="button" tabindex="0" aria-label="Agrandir la photo : ${esc(title)}" data-zoom-img="${esc(photoSrc)}" data-zoom-alt="${esc(title)}">
+        <img class="news-media-bg" src="${esc(photoSrc)}" alt="" aria-hidden="true" loading="lazy" />
+        <img class="news-media-fg" src="${esc(photoSrc)}" alt="${esc(title)}" loading="lazy" />
+        <span class="news-zoom-hint" aria-hidden="true">🔍 Agrandir</span>
+      </div>
+      <div class="president-body">
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+          <span class="badge gold">Mot du Président</span>
+        </div>
+        <h3>${esc(title)}</h3>
+        <p class="president-text ${clampedClass}">${esc(message)}</p>
+        ${isLong ? `
+          <button type="button" class="btn btn-outline" id="presidentSeeMoreBtn" style="align-self:flex-start;min-height:40px;padding:6px 14px;font-size:0.84rem;">
+            ${state.presidentExpanded ? "Voir moins ↑" : "Voir plus ↓"}
+          </button>` : ""}
+        ${signature ? `<div class="president-signature">— ${esc(signature)}</div>` : ""}
+      </div>
+    </section>
+  `;
+}
+
+function renderNotificationsSpotlightCard() {
+  const unseenNews = getUnseenPublishedNews();
+  const memberNotifs = state.user
+    ? state.notifications.filter((n) => (n.targetUserId === "ALL" || n.targetUserId === state.user?.uid) && !state.readNotifIds.has(n.id))
+    : [];
+  const totalUnread = unseenNews.length + memberNotifs.length;
+  const perm = (typeof window !== "undefined" && "Notification" in window) ? Notification.permission : "unsupported";
+
+  return `
+    <section class="card notif-spotlight-card stack" id="notificationsSpotlightCard">
+      <div class="notif-spotlight-head">
+        <div class="notif-brand-cluster">
+          <div class="notif-jcb-logo" id="notifSpotlightLogo"></div>
+          <div style="min-width:0;">
+            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+              <span class="notif-jcb-pill"><span class="notif-dot-pulse"></span> JCB</span>
+              <span class="notif-reminder-pill">⏱️ ${state.notifPaused ? "Rappels en pause" : "Rappel auto 20 min"}</span>
+              ${totalUnread > 0 ? `<span class="badge gold">${totalUnread} non lue${totalUnread > 1 ? "s" : ""}</span>` : ""}
+            </div>
+            <h3 style="margin-top:4px;">Notifications &amp; Rappels JCB</h3>
+          </div>
+        </div>
+        <div class="notif-actions-bar">
+          ${perm !== "unsupported" && perm !== "granted"
+            ? `<button type="button" class="btn btn-primary" id="enableWebNotifBtn">🔔 Activer alertes</button>`
+            : perm === "granted"
+              ? `<button type="button" class="btn btn-outline" id="toggleNotifPauseBtn">${state.notifPaused ? "▶️ Reprendre (20 min)" : "⏸️ Pause"}</button>`
+              : ""}
+          ${unseenNews.length > 0
+            ? `<button type="button" class="btn btn-outline" id="markAllNewsSeenBtn">✓ Tout marquer vu</button>`
+            : ""}
+        </div>
+      </div>
+
+      ${totalUnread === 0
+        ? `<div class="notif-item-row">
+            <div class="notif-item-main">
+              <div class="notif-item-title">Toutes les annonces sont à jour ✓</div>
+              <div class="notif-item-body">Dès qu'une nouvelle annonce officielle est publiée, JCB vous notifie avec rappel toutes les 20 minutes jusqu'à lecture.</div>
+            </div>
+          </div>`
+        : `<div class="notif-list">
+            ${unseenNews.slice(0, 4).map((n) => `
+              <div class="notif-item-row unread clickable" role="button" tabindex="0" data-news-open="${esc(n.id)}">
+                <div class="notif-item-main">
+                  <div class="notif-item-title">JCB • ${esc(n.title)}</div>
+                  <div class="notif-item-body">${esc(n.summary || n.content || "Nouvelle annonce officielle — appuyez pour lire et marquer vu.")}</div>
+                </div>
+                <span class="badge gold">Non vue</span>
+              </div>`).join("")}
+            ${memberNotifs.slice(0, 2).map((n) => `
+              <div class="notif-item-row unread">
+                <div class="notif-item-main">
+                  <div class="notif-item-title">JCB • ${esc(n.title || "Notification")}</div>
+                  <div class="notif-item-body">${esc(n.message || "")}</div>
+                </div>
+                <span class="badge">${esc(n.type || "INFO")}</span>
+              </div>`).join("")}
+          </div>`}
+    </section>
+  `;
+}
+
 function renderHome() {
   const actor = state.profile ? `${state.profile.prenoms} ${state.profile.nom}`.trim() : state.user?.displayName;
   const canExploreAll = hasAssignedRole();
   const apk = getApkDownloadInfo();
+  const pubNews = state.news.filter((n) => getNewsStatus(n) === "PUBLISHED");
   return `
-    <section class="hero">
+    <section class="hero hero-compact">
       <img class="hero-bg-img" src="${esc(ASSETS)}/img_jcb_hero.jpg" alt="Jeunesse Consciente de Bondoukou" />
       <div class="hero-scrim"></div>
       <div class="hero-content">
@@ -1182,49 +1535,70 @@ function renderHome() {
         <h2>La jeunesse en maturité</h2>
         <p>
           ${actor
-            ? `Bienvenue, <strong>${esc(actor)}</strong>. ${canExploreAll ? "Retrouvez vos actualités officielles, vos cotisations, vos projets collaboratifs et votre carte numérique synchronisés en temps réel." : "Consultez les annonces officielles, suivez vos cotisations et accédez à votre profil membre."}`
-            : `Plateforme officielle d'organisation, de collaboration et de suivi des initiatives de la jeunesse de Bondoukou et du Gontougo.`}
+            ? `Bienvenue, <strong>${esc(actor)}</strong>.`
+            : `Portail officiel de la jeunesse de Bondoukou et du Gontougo.`}
         </p>
         <div class="hero-actions">
           ${state.user
             ? `<button class="btn btn-gold" data-go="profile">Ma carte membre</button>`
             : `<button class="btn btn-gold" id="heroJoinBtn">Rejoindre la JCB</button>`}
-          ${canExploreAll
-            ? `<button class="btn btn-ghost-light" data-go="hub">Actualités & Bureau</button>
-               <button class="btn btn-ghost-light" data-go="projects">Initiatives</button>`
-            : `<button class="btn btn-ghost-light" data-go="dues">Mes cotisations</button>`}
-          <a class="btn btn-outline-light" href="${esc(apk.url)}" target="_blank" rel="noopener">📲 Télécharger l'APK${apk.vLabel ? ` (${esc(apk.vLabel)})` : ""}</a>
+          <button class="btn btn-ghost-light" data-go="about">À propos</button>
+          <a class="btn btn-outline-light" href="${esc(apk.url)}" target="_blank" rel="noopener">📲 APK${apk.vLabel ? ` (${esc(apk.vLabel)})` : ""}</a>
         </div>
       </div>
     </section>
 
-    ${renderApkDownloadCardHtml()}
+    <!-- Position 1 : Chiffres en temps réel dès l'entrée -->
+    <section class="kpi-panel">
+      <div class="live-header">
+        <div class="live-header-left">
+          <span class="live-dot"></span>
+          <span>${state.syncStatus === "error" ? "Connexion interrompue" : "Chiffres en temps réel"}</span>
+        </div>
+        <span class="badge">${esc(OFFICIAL_INFO.foundedDate)}</span>
+      </div>
+      <div class="grid-kpi">
+        <div class="kpi-tile">
+          <div class="kpi-tile-icon" aria-hidden="true">🏛️</div>
+          <div class="val">${esc(liveCounter("sections"))}</div>
+          <div class="lbl">Sections actives</div>
+        </div>
+        <div class="kpi-tile">
+          <div class="kpi-tile-icon" aria-hidden="true">🚀</div>
+          <div class="val">${esc(liveCounter("projects"))}</div>
+          <div class="lbl">Projets suivis</div>
+        </div>
+        <div class="kpi-tile">
+          <div class="kpi-tile-icon" aria-hidden="true">📅</div>
+          <div class="val">${esc(liveCounter("activities"))}</div>
+          <div class="lbl">Activités</div>
+        </div>
+        <div class="kpi-tile">
+          <div class="kpi-tile-icon" aria-hidden="true">📢</div>
+          <div class="val">${esc(liveCounter("news"))}</div>
+          <div class="lbl">Publications</div>
+        </div>
+      </div>
+    </section>
 
+    <!-- Position 2 : Notifications JCB & Rappels 20 min au premier scroll -->
+    ${renderNotificationsSpotlightCard()}
+
+    <!-- Position 3 : Annonces officielles -->
     <section class="stack">
-      <div class="live-header"><span class="live-dot"></span> ${state.syncStatus === "error" ? "Connexion base interrompue" : "Synchronisé en temps réel (même base que l'application Android)"}</div>
-      <div class="grid grid-4">
-        <div class="kpi"><div class="val">${esc(liveCounter("sections"))}</div><div class="lbl">Sections actives</div></div>
-        <div class="kpi"><div class="val">${esc(liveCounter("projects"))}</div><div class="lbl">Projets suivis</div></div>
-        <div class="kpi"><div class="val">${esc(liveCounter("activities"))}</div><div class="lbl">Activités</div></div>
-        <div class="kpi"><div class="val">${esc(liveCounter("news"))}</div><div class="lbl">Publications</div></div>
-      </div>
-    </section>
-
-    ${(() => {
-      const pubNews = state.news.filter((n) => getNewsStatus(n) === "PUBLISHED");
-      if (pubNews.length === 0) return "";
-      return `
-      <section class="stack">
-        <div class="row-between">
-          <div>
-            <span class="eyebrow">Secrétariat Général</span>
-            <h3>Annonces officielles</h3>
-          </div>
-          ${canExploreAll ? `<button class="btn btn-outline" data-go-hub-news="1">Tout voir</button>` : ""}
+      <div class="row-between">
+        <div>
+          <span class="eyebrow">Communications • Secrétariat Général</span>
+          <h3>Annonces officielles</h3>
         </div>
-        <div class="news-grid">
+        ${canExploreAll ? `<button class="btn btn-outline" data-go-hub-news="1">Tout voir</button>` : ""}
+      </div>
+      ${pubNews.length === 0
+        ? `<div class="card muted">Aucune annonce publiée pour le moment.</div>`
+        : `<div class="news-grid">
           ${pubNews.map((n) => {
             const previewText = n.summary || n.content || "";
+            const unseen = !isNewsSeen(n.id);
             return `
             <article class="card news-card">
               ${renderNewsCardMediaHtml(n.imageDataUrl, n.title)}
@@ -1233,6 +1607,7 @@ function renderHome() {
                   <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
                     <span class="badge">${esc(n.category)}</span>
                     ${n.pinned ? `<span class="badge gold">À la une</span>` : ""}
+                    ${unseen ? `<span class="badge warn">Nouveau</span>` : ""}
                   </div>
                   <span class="muted news-author">${esc(n.authorName || "Secrétariat Général")}</span>
                 </div>
@@ -1242,41 +1617,101 @@ function renderHome() {
               </div>
             </article>`;
           }).join("")}
-        </div>
-      </section>`;
-    })()}
+        </div>`}
+    </section>
 
-    <section class="grid grid-2">
-      <div class="card stack">
-        <img class="card-banner" src="${esc(ASSETS)}/img_jcb_community.jpg" alt="Organisation et vie communautaire JCB" />
-        <span class="eyebrow">Objectifs officiels (Art. 3 Statuts & Art. 2 RI)</span>
-        <h3>Vision & Mission</h3>
-        <ul class="official-list">
-          ${OFFICIAL_VISION_POINTS.map((p) => `<li>${esc(p)}</li>`).join("")}
-        </ul>
-        ${canExploreAll
-          ? `<button class="btn btn-outline" data-go="hub" style="align-self:flex-start;">Découvrir la Vie JCB</button>`
-          : `<button class="btn btn-outline" data-go="profile" style="align-self:flex-start;">Voir mon profil</button>`}
+    ${renderPresidentMessageCard()}
+
+    <section class="card row-between" style="gap:14px;">
+      <div style="flex:1;min-width:220px;">
+        <span class="eyebrow">Identité & Gouvernance</span>
+        <h3>Découvrir la JCB Bondoukou</h3>
+        <p class="muted">Retrouvez notre identité, notre vision et nos missions, l'organisation officielle (4 organes & Bureau Exécutif), les repères statutaires et nos coordonnées.</p>
       </div>
-      <div class="card stack">
-        <img class="card-banner" src="${esc(ASSETS)}/img_jcb_project_eco.jpg" alt="Initiatives et développement durable JCB" />
-        <span class="eyebrow">Cotisation & solidarité statutaires</span>
-        <h3>200 FCFA / réunion</h3>
-        <p class="muted">Adhésion : 1 000 F (membre actif) ou 2 000 F (membre du BE). Chaque versement est enregistré « En attente » puis confirmé par la Trésorerie Générale avant génération du reçu.</p>
-        <div class="kpi-mini-grid">
-          ${KEY_FIGURES.slice(0, 6).map(([k, v]) => `<div class="kpi-mini"><span>${esc(k)}</span><strong>${esc(v)}</strong></div>`).join("")}
+      <button type="button" class="btn btn-primary" data-go="about">Ouvrir À propos →</button>
+    </section>
+  `;
+}
+
+function renderAbout() {
+  const canExploreAll = hasAssignedRole();
+  const displayedBoard = state.board.length > 0 ? state.board : OFFICIAL_BOARD_ROLES;
+  return `
+    <section class="hero">
+      <img class="hero-bg-img" src="${esc(ASSETS)}/img_jcb_hero.jpg" alt="Jeunesse Consciente de Bondoukou" />
+      <div class="hero-scrim"></div>
+      <div class="hero-content">
+        <div class="eyebrow">À propos de l'association</div>
+        <h2>${esc(OFFICIAL_INFO.name)}</h2>
+        <p>« ${esc(OFFICIAL_INFO.motto)} » — Association apolitique pour le développement socioculturel, créée le ${esc(OFFICIAL_INFO.foundedDate)}.</p>
+        <div class="hero-actions">
+          <button type="button" class="btn btn-gold" data-go="home">← Retour à l'accueil</button>
+          ${canExploreAll ? `<button type="button" class="btn btn-ghost-light" data-go-hub-docs="1">Statuts & Règlement</button>` : ""}
         </div>
-        <button class="btn btn-primary" data-go="dues" style="align-self:flex-start;">Suivre mes cotisations</button>
+      </div>
+    </section>
+
+    <section class="card stack">
+      <span class="eyebrow">Objectifs officiels (Art. 3 Statuts & Art. 2 RI)</span>
+      <h3>Notre Identité — Histoire, Vision & Mission</h3>
+      <img class="card-banner" src="${esc(ASSETS)}/img_jcb_community.jpg" alt="Organisation et vie communautaire JCB" />
+      <ul class="official-list">
+        ${OFFICIAL_VISION_POINTS.map((p) => `<li>${esc(p)}</li>`).join("")}
+      </ul>
+    </section>
+
+    <section class="card stack">
+      <div class="row-between">
+        <div>
+          <span class="eyebrow">Art. 5 des Statuts</span>
+          <h3>Organisation officielle • 4 organes & Bureau Exécutif</h3>
+        </div>
+        <span class="badge gold">${esc(OFFICIAL_INFO.mandatePeriod)}</span>
+      </div>
+      <ul class="official-list">
+        ${OFFICIAL_ORGANS.map((o) => `<li>${esc(o)}</li>`).join("")}
+      </ul>
+      <div class="divider"></div>
+      <div class="grid grid-2">
+        ${displayedBoard.map((m) => `
+          <div style="padding:14px;border-radius:14px;background:var(--surface-variant);border:1px solid var(--outline);" class="stack">
+            <div class="row-between">
+              <strong>${esc(m.position)}</strong>
+              <span class="badge">${esc(m.mandatePeriod)}</span>
+            </div>
+            <div style="font-size:0.9rem;"><strong>${esc(m.fullName)}</strong></div>
+            <div class="muted">${esc(m.commission)}</div>
+            <p style="font-size:0.86rem;">${esc(m.bio)}</p>
+          </div>`).join("")}
+      </div>
+    </section>
+
+    <section class="card stack">
+      <span class="eyebrow">Cotisations, solidarité & repères</span>
+      <h3>Repères statutaires</h3>
+      <img class="card-banner" src="${esc(ASSETS)}/img_jcb_project_eco.jpg" alt="Initiatives et développement durable JCB" />
+      <p class="muted">Adhésion : 1 000 FCFA (membre actif) ou 2 000 FCFA (membre du Bureau Exécutif). Cotisation de réunion : 200 FCFA / membre, validée manuellement par la Trésorerie Générale.</p>
+      <div class="kpi-mini-grid">
+        ${KEY_FIGURES.map(([k, v]) => `<div class="kpi-mini"><span>${esc(k)}</span><strong>${esc(v)}</strong></div>`).join("")}
+      </div>
+      <div style="display:flex;gap:10px;flex-wrap:wrap;">
+        <button class="btn btn-primary" data-go="dues">Suivre mes cotisations</button>
+        ${canExploreAll ? `<button class="btn btn-outline" data-go-hub-docs="1">Lire les Statuts complets</button>` : ""}
       </div>
     </section>
 
     <section class="card stack">
       <span class="eyebrow">Références officielles</span>
-      <h3>Siège social & Contacts</h3>
-      <p><strong>${esc(OFFICIAL_INFO.headquarters)}</strong> — ${esc(OFFICIAL_INFO.postalAddress)}</p>
-      <p class="muted">CEL : <strong>${esc(OFFICIAL_INFO.phones)}</strong> • Créée le ${esc(OFFICIAL_INFO.foundedDate)}</p>
-      <p class="muted">${esc(OFFICIAL_INFO.legalBasis)} • ${esc(OFFICIAL_INFO.legalizationRef)}</p>
+      <h3>Siège social, Contacts & Légalisation</h3>
+      <p><strong>Siège social :</strong> ${esc(OFFICIAL_INFO.headquarters)}</p>
+      <p><strong>Adresse postale :</strong> ${esc(OFFICIAL_INFO.postalAddress)}</p>
+      <p><strong>Téléphones (CEL) :</strong> ${esc(OFFICIAL_INFO.phones)}</p>
+      <p class="muted">${esc(OFFICIAL_INFO.legalBasis)}</p>
+      <p class="muted">${esc(OFFICIAL_INFO.legalizationRef)}</p>
+      <p class="muted">${esc(OFFICIAL_INFO.adoptionFooter)}</p>
     </section>
+
+    ${renderApkDownloadCardHtml()}
   `;
 }
 
@@ -1716,13 +2151,33 @@ function renderProfile() {
             </div>`).join("")}
       </div>`;
     })()}
+    ${canAccessConsole() ? `
+      <div class="card row-between" style="border:1.5px solid rgba(217,164,25,0.55);background:linear-gradient(135deg,var(--surface) 0%,var(--secondary-container) 100%);">
+        <div style="flex:1;min-width:220px;">
+          <span class="eyebrow">Administration & Secrétariat Général</span>
+          <h3>${state.isAdmin ? "Tableau de bord Administrateur" : "Console Secrétariat Général"}</h3>
+          <p class="muted">Créez et gérez les sections locales, attribuez des rôles et sections aux membres, validez les adhésions et publiez les annonces.</p>
+        </div>
+        <button type="button" class="btn btn-primary" id="openConsoleBtn">Ouvrir la console →</button>
+      </div>` : ""}
     <div class="card stack">
-      <h3>Notifications officielles</h3>
+      <div class="row-between">
+        <div>
+          <h3>Notifications officielles JCB</h3>
+          <p class="muted">Rappel automatique toutes les 20 minutes pour toute annonce non lue.</p>
+        </div>
+        ${typeof window !== "undefined" && "Notification" in window ? `
+          <div class="notif-actions-bar">
+            ${Notification.permission !== "granted"
+              ? `<button type="button" class="btn btn-primary" id="profileEnableNotifBtn">🔔 Activer alertes navigateur</button>`
+              : `<button type="button" class="btn btn-outline" id="profileToggleNotifBtn">${state.notifPaused ? "▶️ Reprendre (20 min)" : "⏸️ Mettre en pause"}</button>`}
+          </div>` : ""}
+      </div>
       ${state.notifications.length === 0
         ? `<p class="muted">Aucune notification.</p>`
         : state.notifications.slice(0, 6).map((n) => `
           <div style="padding:10px;border-radius:12px;background:var(--surface-variant);">
-            <div class="row-between"><strong>${esc(n.title)}</strong><span class="badge">${esc(n.type)}</span></div>
+            <div class="row-between"><strong>JCB • ${esc(n.title)}</strong><span class="badge">${esc(n.type)}</span></div>
             <div class="muted">${esc(n.message)}</div>
           </div>`).join("")}
     </div>
@@ -1731,8 +2186,8 @@ function renderProfile() {
 }
 
 function renderAdmin() {
-  if (!state.isAdmin) {
-    return `<div class="card muted">Accès réservé aux administrateurs vérifiés de la JCB.</div>`;
+  if (!canAccessConsole()) {
+    return `<div class="card muted">Accès réservé à l'Administrateur et au Secrétaire Général de la JCB.</div>`;
   }
   const activeMembers = state.allUsers.filter((u) => u.status === "ACTIVE").length;
   const pendingReqs = state.requests.filter((r) => r.status === "PENDING");
@@ -1741,21 +2196,40 @@ function renderAdmin() {
   const subs = [
     ["overview", "Aperçu"],
     ["news", `Annonces (${pendingNews.length > 0 ? `${pendingNews.length} en att.` : state.news.length})`],
-    ["branding", "Logo & Web"],
+    ["sections", `Sections (${state.sections.length})`],
     ["requests", `Demandes (${pendingReqs.length})`],
     ["members", `Membres (${state.allUsers.length})`],
-    ["board", `Bureau (${state.board.length})`],
+    ...(state.isAdmin ? [
+      ["president", "Mot Président"],
+      ["branding", "Logo & Web"],
+      ["board", `Bureau (${state.board.length})`],
+    ] : []),
     ["audit", "Audit"],
   ];
+  if (!state.isAdmin && ["president", "branding", "board"].includes(state.adminSub)) {
+    state.adminSub = "overview";
+  }
+  const roleOptionsForActor = (selectedRole) =>
+    JCB_ROLES
+      .filter(([k]) => state.isAdmin || k !== "SUPER_ADMIN")
+      .map(([k, l]) => `<option value="${k}" ${selectedRole === k ? "selected" : ""}>${l}</option>`)
+      .join("");
 
   let body = "";
   if (state.adminSub === "overview") {
     body = `
       <div class="grid grid-4">
         <div class="kpi"><div class="val">${activeMembers}</div><div class="lbl">Membres validés</div></div>
+        <div class="kpi"><div class="val">${state.sections.length}</div><div class="lbl">Sections actives</div></div>
         <div class="kpi"><div class="val">${pendingReqs.length}</div><div class="lbl">Adhésions att.</div></div>
         <div class="kpi"><div class="val">${pendingNews.length}</div><div class="lbl">Annonces att.</div></div>
-        <div class="kpi"><div class="val">${totalConfirmed} F</div><div class="lbl">Cotisations conf.</div></div>
+      </div>
+      <div class="card row-between">
+        <div>
+          <h3>Gestion des Sections &amp; Affectation de rôles</h3>
+          <p class="muted">Créez les sections locales de la JCB et intégrez les membres en leur attribuant un rôle et une section.</p>
+        </div>
+        <button class="btn btn-primary" data-admin="sections">Gérer les sections</button>
       </div>
       <div class="card row-between">
         <div>
@@ -1764,6 +2238,152 @@ function renderAdmin() {
         </div>
         <button class="btn btn-primary" data-admin="news">Gérer les annonces</button>
       </div>
+      ${state.isAdmin ? `
+        <div class="card row-between">
+          <div>
+            <h3>Mot du Président &amp; Photo officielle</h3>
+            <p class="muted">Remplacez l'illustration par une photo des réunions officielles et mettez à jour le message affiché à l'accueil (cotisations confirmées : ${totalConfirmed} F).</p>
+          </div>
+          <button class="btn btn-primary" data-admin="president">Modifier le Mot du Président</button>
+        </div>` : ""}
+    `;
+  } else if (state.adminSub === "sections") {
+    const editingSec = state.editingSectionId ? state.sections.find((s) => s.id === state.editingSectionId) : null;
+    const assignableUsers = state.allUsers.filter((u) => state.isAdmin || u.role !== "SUPER_ADMIN");
+    body = `
+      <div class="card stack">
+        <div class="row-between">
+          <div>
+            <span class="eyebrow">Secrétariat Général • Organisation</span>
+            <h3>${editingSec ? `Modifier la section : ${esc(editingSec.name)}` : "Créer une nouvelle section"}</h3>
+          </div>
+          ${editingSec ? `<button type="button" class="btn btn-outline" id="secCancelEditBtn">Annuler la modification</button>` : ""}
+        </div>
+        <p class="muted">Définissez les sections territoriales ou thématiques de la JCB. Chaque membre intégré reçoit automatiquement une notification officielle.</p>
+        <form id="sectionForm" class="stack" data-editing-section="${esc(editingSec?.id || "")}">
+          <div class="grid grid-2">
+            <div class="field" style="margin-bottom:0;"><label>Nom de la section *</label><input name="name" required minlength="2" maxlength="100" value="${esc(editingSec?.name || "")}" placeholder="Ex : Section Bondoukou Zanzan" /></div>
+            <div class="field" style="margin-bottom:0;"><label>Code court *</label><input name="code" required minlength="2" maxlength="20" value="${esc(editingSec?.code || "")}" placeholder="Ex : BDK-ZNZ" /></div>
+            <div class="field" style="margin-bottom:0;"><label>Commune / Zone *</label><input name="commune" required minlength="2" maxlength="80" value="${esc(editingSec?.commune || "Bondoukou")}" placeholder="Ex : Zanzan / Gontougo" /></div>
+            <div class="field" style="margin-bottom:0;"><label>Calendrier de réunion</label><input name="meetingSchedule" maxlength="120" value="${esc(editingSec?.meetingSchedule || "")}" placeholder="Ex : 1er samedi du mois • 15h" /></div>
+            <div class="field" style="margin-bottom:0;"><label>Responsable désigné</label><input name="leaderName" maxlength="100" value="${esc(editingSec?.leaderName || "")}" placeholder="Nom du responsable de section" /></div>
+            <div class="field" style="margin-bottom:0;"><label>Titre du responsable</label><input name="leaderRole" maxlength="80" value="${esc(editingSec?.leaderRole || "Responsable de section")}" placeholder="Ex : Responsable de section" /></div>
+          </div>
+          <div class="field" style="margin-bottom:0;">
+            <label>Description &amp; mission</label>
+            <textarea name="description" rows="2" maxlength="500" placeholder="Mission locale et périmètre d'action…">${esc(editingSec?.description || "")}</textarea>
+          </div>
+          <button type="submit" class="btn btn-primary" style="align-self:flex-start;">${editingSec ? "Enregistrer la section" : "Créer la section"}</button>
+        </form>
+      </div>
+      ${state.sections.length === 0
+        ? `<div class="card muted">Aucune section créée pour le moment.</div>`
+        : state.sections.map((s) => {
+          const secMembers = state.allUsers.filter((u) => u.sectionId === s.id);
+          return `
+            <div class="card stack section-admin-card">
+              <div class="row-between">
+                <div>
+                  <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+                    <h3>${esc(s.name)}</h3>
+                    <span class="badge">${esc(s.code || "SEC")}</span>
+                    <span class="badge gold">${secMembers.length} membre${secMembers.length > 1 ? "s" : ""}</span>
+                  </div>
+                  <div class="muted">${esc(s.commune || "")}${s.meetingSchedule ? ` • ${esc(s.meetingSchedule)}` : ""}${s.leaderName ? ` • Resp. : ${esc(s.leaderName)}` : ""}</div>
+                </div>
+                <button type="button" class="btn btn-outline" data-sec-edit="${esc(s.id)}">Modifier</button>
+              </div>
+              ${s.description ? `<p class="muted">${esc(s.description)}</p>` : ""}
+              ${secMembers.length > 0 ? `
+                <div class="section-members-list">
+                  ${secMembers.map((m) => `<span class="member-pill">${esc(`${m.prenoms || ""} ${m.nom || ""}`.trim() || m.email || m.id)} • ${esc(JCB_ROLES.find(([k]) => k === m.role)?.[1] || m.role || "Membre")}</span>`).join("")}
+                </div>` : `<div class="muted">Aucun membre rattaché à cette section.</div>`}
+              ${assignableUsers.length > 0 ? `
+                <div class="divider"></div>
+                <form class="stack" data-sec-assign-form="${esc(s.id)}">
+                  <strong style="font-size:0.88rem;">Intégrer un membre &amp; attribuer un rôle dans « ${esc(s.name)} »</strong>
+                  <div class="grid grid-2">
+                    <div class="field" style="margin-bottom:0;">
+                      <label>Membre</label>
+                      <select name="userId" required>
+                        ${assignableUsers.map((u) => `<option value="${esc(u.userId || u.id)}">${esc(`${u.prenoms || ""} ${u.nom || ""}`.trim() || u.email || u.id)} (${esc(u.memberNumber || u.status || "")})</option>`).join("")}
+                      </select>
+                    </div>
+                    <div class="field" style="margin-bottom:0;">
+                      <label>Rôle attribué</label>
+                      <select name="role" required>
+                        ${roleOptionsForActor("SECTION_LEADER")}
+                      </select>
+                    </div>
+                  </div>
+                  <div class="field" style="margin-bottom:0;">
+                    <label>Fonction précise (optionnel)</label>
+                    <input name="fonction" maxlength="100" placeholder="Ex : Secrétaire de section, Chargé de mobilisation…" />
+                  </div>
+                  <button type="submit" class="btn btn-primary" style="align-self:flex-start;">Intégrer à cette section</button>
+                </form>` : ""}
+            </div>`;
+        }).join("")}
+    `;
+  } else if (state.adminSub === "president" && state.isAdmin) {
+    const pm = state.presidentMessage;
+    const previewUrl = state.removePresidentPhoto
+      ? null
+      : (isSafeLogoUrl(state.pendingPresidentPhotoUrl)
+          ? state.pendingPresidentPhotoUrl
+          : (isSafeLogoUrl(pm?.photoDataUrl) ? pm.photoDataUrl : null));
+    const displayPhoto = previewUrl || `${ASSETS}/img_jcb_community.jpg`;
+    const curTitle = (pm?.title || "").trim() || "Bâtir ensemble l'avenir de Bondoukou";
+    const curMessage = (pm?.message || "").trim() ||
+      "Chers membres et partenaires de la Jeunesse Consciente de Bondoukou, notre engagement collectif repose sur l'unité, la formation, le travail et la solidarité. Chaque rencontre, chaque cotisation et chaque projet contribuent à faire rayonner notre jeunesse dans le Gontougo.";
+    const curSignature = (pm?.signature || "").trim() || "La Présidence — JCB Bondoukou";
+    body = `
+      <div class="card stack">
+        <div class="row-between">
+          <div>
+            <span class="eyebrow">Accueil • Mot du Président</span>
+            <h3>Photo officielle & Message du Président</h3>
+          </div>
+          ${pm?.version ? `<span class="badge gold">v${esc(pm.version)}</span>` : ""}
+        </div>
+        <p class="muted">Choisissez une photo des réunions officielles (pour remplacer l'image par défaut) et rédigez le titre et le message affichés dans l'encadré « Mot du Président » à l'accueil.</p>
+        <div class="president-media zoomable" role="button" tabindex="0" data-zoom-img="${esc(displayPhoto)}" data-zoom-alt="Aperçu photo Mot du Président">
+          <img class="news-media-bg" src="${esc(displayPhoto)}" alt="" aria-hidden="true" />
+          <img class="news-media-fg" src="${esc(displayPhoto)}" alt="Aperçu photo Mot du Président" />
+          <span class="news-zoom-hint" aria-hidden="true">🔍 Agrandir</span>
+        </div>
+        <form id="presidentMessageForm" class="stack">
+          <div class="field" style="margin-bottom:0;">
+            <label>Photo officielle de réunion (PNG, JPG ou WebP)</label>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+              <input type="file" id="presFileInput" accept="image/png,image/jpeg,image/webp" style="flex:1;min-width:200px;" />
+              ${previewUrl ? `<button type="button" class="btn btn-outline" id="presResetPhotoBtn">Image par défaut</button>` : ""}
+            </div>
+          </div>
+          <div class="field" style="margin-bottom:0;">
+            <label>Ou coller une URL HTTPS d'image</label>
+            <div style="display:flex;gap:8px;">
+              <input type="url" id="presUrlInput" placeholder="https://..." value="${esc(pm?.photoDataUrl?.startsWith("https://") && !state.removePresidentPhoto ? pm.photoDataUrl : "")}" />
+              <button type="button" class="btn btn-outline" id="presPreviewUrlBtn">Aperçu</button>
+            </div>
+          </div>
+          <div class="field" style="margin-bottom:0;">
+            <label>Titre du Mot du Président *</label>
+            <input name="title" required minlength="2" maxlength="160" value="${esc(curTitle)}" placeholder="Ex : Cap sur l'insertion des jeunes en 2026" />
+          </div>
+          <div class="field" style="margin-bottom:0;">
+            <label>Message du Président *</label>
+            <textarea name="message" rows="6" required minlength="5" maxlength="4000" placeholder="Rédigez le mot du Président…">${esc(curMessage)}</textarea>
+          </div>
+          <div class="field" style="margin-bottom:0;">
+            <label>Signature</label>
+            <input name="signature" maxlength="120" value="${esc(curSignature)}" placeholder="Ex : Le Président — JCB Bondoukou" />
+          </div>
+          <div class="news-actions">
+            <button type="submit" class="btn btn-primary">Enregistrer le Mot du Président</button>
+          </div>
+        </form>
+      </div>
     `;
   } else if (state.adminSub === "news") {
     body = renderNewsPublisherCard({ idPrefix: "adminNews", isMod: true }) + (
@@ -1771,7 +2391,7 @@ function renderAdmin() {
         ? `<div class="card muted">Aucune annonce enregistrée pour le moment.</div>`
         : state.news.map((n) => renderNewsModerationItem(n, { showModActions: true, showAuthorResubmit: false })).join("")
     );
-  } else if (state.adminSub === "branding") {
+  } else if (state.adminSub === "branding" && state.isAdmin) {
     body = `
       <div class="card stack">
         <h3>Logo officiel synchronisé (Android + Web)</h3>
@@ -1875,33 +2495,47 @@ function renderAdmin() {
       </div>
       ${list.length === 0
         ? `<div class="card muted">Aucun membre trouvé.</div>`
-        : list.map((u) => `
-          <div class="card stack" data-member-card="${esc(u.userId || u.id)}">
-            <div class="row-between">
-              <div>
-                <strong>${esc(u.prenoms)} ${esc(u.nom)}</strong>
-                <div class="muted">${esc(u.commune)} • ${esc(u.memberNumber || "Sans numéro")}</div>
+        : list.map((u) => {
+          const uid = u.userId || u.id;
+          const lockedSuper = !state.isAdmin && u.role === "SUPER_ADMIN";
+          return `
+            <div class="card stack" data-member-card="${esc(uid)}">
+              <div class="row-between">
+                <div>
+                  <strong>${esc(u.prenoms)} ${esc(u.nom)}</strong>
+                  <div class="muted">${esc(u.commune)} • ${esc(u.memberNumber || "Sans numéro")}</div>
+                </div>
+                <span class="badge ${u.status === "ACTIVE" ? "" : u.status === "PENDING" ? "warn" : "err"}">${esc(u.status)}</span>
               </div>
-              <span class="badge ${u.status === "ACTIVE" ? "" : u.status === "PENDING" ? "warn" : "err"}">${esc(u.status)}</span>
-            </div>
-            <div class="grid grid-2">
-              <div class="field" style="margin-bottom:0;">
-                <label>Statut</label>
-                <select data-mstatus="${esc(u.userId || u.id)}">
-                  ${MEMBER_STATUSES.map(([k, l]) => `<option value="${k}" ${u.status === k ? "selected" : ""}>${l}</option>`).join("")}
-                </select>
-              </div>
-              <div class="field" style="margin-bottom:0;">
-                <label>Rôle</label>
-                <select data-mrole="${esc(u.userId || u.id)}">
-                  ${JCB_ROLES.map(([k, l]) => `<option value="${k}" ${u.role === k ? "selected" : ""}>${l}</option>`).join("")}
-                </select>
-              </div>
-            </div>
-            <button class="btn btn-primary" data-msave="${esc(u.userId || u.id)}" style="align-self:flex-start;">Mettre à jour</button>
-          </div>`).join("")}
+              ${lockedSuper
+                ? `<div class="muted">Compte Super Administrateur protégé.</div>`
+                : `
+                <div class="grid grid-2">
+                  <div class="field" style="margin-bottom:0;">
+                    <label>Statut</label>
+                    <select data-mstatus="${esc(uid)}">
+                      ${MEMBER_STATUSES.map(([k, l]) => `<option value="${k}" ${u.status === k ? "selected" : ""}>${l}</option>`).join("")}
+                    </select>
+                  </div>
+                  <div class="field" style="margin-bottom:0;">
+                    <label>Rôle</label>
+                    <select data-mrole="${esc(uid)}">
+                      ${roleOptionsForActor(u.role)}
+                    </select>
+                  </div>
+                  <div class="field" style="margin-bottom:0;">
+                    <label>Section rattachée</label>
+                    <select data-msection="${esc(uid)}">
+                      <option value="">Aucune section</option>
+                      ${state.sections.map((s) => `<option value="${esc(s.id)}" ${u.sectionId === s.id ? "selected" : ""}>${esc(s.name)} (${esc(s.code || s.commune || "")})</option>`).join("")}
+                    </select>
+                  </div>
+                </div>
+                <button class="btn btn-primary" data-msave="${esc(uid)}" style="align-self:flex-start;">Mettre à jour</button>`}
+            </div>`;
+        }).join("")}
     `;
-  } else if (state.adminSub === "board") {
+  } else if (state.adminSub === "board" && state.isAdmin) {
     body = `
       <div class="card stack">
         <h3>Ajouter un membre du Bureau Exécutif</h3>
@@ -1937,7 +2571,7 @@ function renderAdmin() {
 
   return `
     <div class="card stack">
-      <span class="eyebrow">Administration</span>
+      <span class="eyebrow">${state.isAdmin ? "Administration" : "Secrétariat Général"}</span>
       <h2>Console de gestion JCB</h2>
       <div class="chips">
         ${subs.map(([k, l]) => `<button class="chip ${state.adminSub === k ? "active" : ""}" data-admin="${k}">${l}</button>`).join("")}
@@ -1951,6 +2585,7 @@ function render() {
   syncNavVisibility();
   const main = document.getElementById("mainView");
   if (state.tab === "home") main.innerHTML = renderHome();
+  else if (state.tab === "about") main.innerHTML = renderAbout();
   else if (state.tab === "hub") main.innerHTML = renderHub();
   else if (state.tab === "projects") main.innerHTML = renderProjects();
   else if (state.tab === "dues") main.innerHTML = renderDues();
@@ -1960,11 +2595,12 @@ function render() {
   // Render live animated logos inside active containers
   renderLogoInto(document.getElementById("authLogoPreview"), null, false);
   renderLogoInto(document.getElementById("cardLogoPreview"), null, false);
+  renderLogoInto(document.getElementById("notifSpotlightLogo"), null, false);
   renderLogoInto(document.getElementById("adminLogoPreview"), state.pendingLogoDataUrl ?? state.branding?.logoDataUrl, Boolean(state.pendingLogoDataUrl));
 
   // Wire view listeners
   main.querySelectorAll("[data-go]").forEach((el) => {
-    el.addEventListener("click", (e) => { e.stopPropagation(); setTab(el.dataset.go); });
+    el.addEventListener("click", (e) => { e.stopPropagation(); setTab(el.dataset.go); window.scrollTo({ top: 0, behavior: "smooth" }); });
   });
   main.querySelectorAll("[data-go-hub-news]").forEach((el) => {
     el.addEventListener("click", () => {
@@ -1973,6 +2609,21 @@ function render() {
       setTab("hub");
     });
   });
+  main.querySelectorAll("[data-go-hub-docs]").forEach((el) => {
+    el.addEventListener("click", () => {
+      if (!hasAssignedRole()) return;
+      state.hubSub = "documents";
+      setTab("hub");
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    });
+  });
+  const presSeeMoreBtn = document.getElementById("presidentSeeMoreBtn");
+  if (presSeeMoreBtn) {
+    presSeeMoreBtn.addEventListener("click", () => {
+      state.presidentExpanded = !state.presidentExpanded;
+      render();
+    });
+  }
   main.querySelectorAll("[data-zoom-img]").forEach((el) => {
     const open = () => openImageLightbox(el.dataset.zoomImg, el.dataset.zoomAlt);
     el.addEventListener("click", open);
@@ -2000,6 +2651,33 @@ function render() {
       if (item) openNewsDetailModal(item);
     });
   });
+
+  // Notifications & Profile Console buttons
+  ["enableWebNotifBtn", "profileEnableNotifBtn"].forEach((id) => {
+    const b = document.getElementById(id);
+    if (b) b.addEventListener("click", () => requestWebNotificationPermission());
+  });
+  ["toggleNotifPauseBtn", "profileToggleNotifBtn"].forEach((id) => {
+    const b = document.getElementById(id);
+    if (b) {
+      b.addEventListener("click", () => {
+        state.notifPaused = !state.notifPaused;
+        localStorage.setItem("jcb_notif_paused", state.notifPaused ? "1" : "0");
+        showToast(state.notifPaused ? "Rappels 20 min mis en pause." : "Rappels automatiques 20 min réactivés !");
+        if (!state.notifPaused) dispatchUnseenNewsReminders(true);
+        render();
+      });
+    }
+  });
+  const markAllSeenBtn = document.getElementById("markAllNewsSeenBtn");
+  if (markAllSeenBtn) {
+    markAllSeenBtn.addEventListener("click", () => markAllNewsSeen());
+  }
+  const openConsoleBtn = document.getElementById("openConsoleBtn");
+  if (openConsoleBtn) {
+    openConsoleBtn.addEventListener("click", () => openAdminConsole());
+  }
+
   ["heroJoinBtn", "hubLoginBtn", "projLoginBtn", "duesLoginBtn"].forEach((id) => {
     const b = document.getElementById(id);
     if (b) b.addEventListener("click", () => openAuthPortal("register"));
@@ -2495,7 +3173,7 @@ function render() {
     });
   }
 
-  // Admin Members search & update
+  // Admin Members search & update (status, role & sectionId)
   const memberSearchInput = document.getElementById("memberSearchInput");
   if (memberSearchInput) {
     memberSearchInput.addEventListener("input", () => {
@@ -2510,12 +3188,153 @@ function render() {
     btn.addEventListener("click", async () => {
       try {
         const uid = btn.dataset.msave;
-        const status = main.querySelector(`[data-mstatus="${uid}"]`).value;
-        const role = main.querySelector(`[data-mrole="${uid}"]`).value;
-        await updateDoc(doc(db, "users", uid), { status, role, updatedAt: serverTimestamp() });
+        const status = main.querySelector(`[data-mstatus="${uid}"]`)?.value;
+        const role = main.querySelector(`[data-mrole="${uid}"]`)?.value;
+        const sectionId = main.querySelector(`[data-msection="${uid}"]`)?.value || "";
+        if (!state.isAdmin && role === "SUPER_ADMIN") {
+          return showToast("Action non autorisée pour ce rôle.");
+        }
+        const actorName = (state.profile ? `${state.profile.prenoms} ${state.profile.nom}`.trim() : (state.user?.displayName || "Secrétariat Général")).slice(0, 120);
+        const batch = writeBatch(db);
+        const updates = { status, role, updatedAt: serverTimestamp() };
+        if (sectionId) updates.sectionId = sectionId;
+        else updates.sectionId = deleteField();
+        batch.update(doc(db, "users", uid), updates);
+        const secName = sectionId ? (state.sections.find((s) => s.id === sectionId)?.name || sectionId) : "Aucune";
+        const roleLabel = JCB_ROLES.find(([k]) => k === role)?.[1] || role;
+        const nRef = doc(collection(db, "notifications"));
+        batch.set(nRef, {
+          title: "Mise à jour de votre profil JCB",
+          message: `Statut : ${status} • Rôle : ${roleLabel} • Section : ${secName}`,
+          type: "SECTION_ROLE",
+          targetUserId: uid,
+          createdAt: serverTimestamp(),
+        });
+        const aRef = doc(collection(db, "audit_logs"));
+        batch.set(aRef, {
+          actorId: state.user.uid,
+          actorName,
+          action: "MEMBER_UPDATE",
+          targetId: uid,
+          details: `Rôle=${roleLabel}, Statut=${status}, Section=${secName}`,
+          createdAt: serverTimestamp(),
+        });
+        await batch.commit();
         await syncPublicStats();
-        showToast("Profil membre mis à jour.");
+        showToast("Profil, rôle et section mis à jour.");
       } catch (err) { showActionErr("membre", err); }
+    });
+  });
+
+  // SG / Admin Sections Create, Edit & Member Assignment
+  const secCancelEditBtn = document.getElementById("secCancelEditBtn");
+  if (secCancelEditBtn) {
+    secCancelEditBtn.addEventListener("click", () => {
+      state.editingSectionId = null;
+      render();
+    });
+  }
+  main.querySelectorAll("[data-sec-edit]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.editingSectionId = btn.dataset.secEdit;
+      render();
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    });
+  });
+  const sectionForm = document.getElementById("sectionForm");
+  if (sectionForm) {
+    sectionForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      if (!canAccessConsole()) return showToast("Accès réservé.");
+      const fd = new FormData(sectionForm);
+      const name = String(fd.get("name") || "").trim().slice(0, 100);
+      const code = String(fd.get("code") || "").trim().toUpperCase().slice(0, 20);
+      const commune = String(fd.get("commune") || "Bondoukou").trim().slice(0, 80);
+      const meetingSchedule = String(fd.get("meetingSchedule") || "").trim().slice(0, 120);
+      const leaderName = String(fd.get("leaderName") || "").trim().slice(0, 100);
+      const leaderRole = String(fd.get("leaderRole") || "Responsable de section").trim().slice(0, 80);
+      const description = String(fd.get("description") || "").trim().slice(0, 500);
+      const editingId = sectionForm.dataset.editingSection || "";
+      const secId = editingId || `sec_${code.toLowerCase().replace(/[^a-z0-9]+/g, "_")}_${Date.now().toString(36)}`;
+      const actorName = (state.profile ? `${state.profile.prenoms} ${state.profile.nom}`.trim() : (state.user?.displayName || "Secrétariat Général")).slice(0, 120);
+      try {
+        const payload = {
+          name,
+          code,
+          commune,
+          meetingSchedule,
+          leaderName,
+          leaderRole,
+          description,
+          updatedAt: serverTimestamp(),
+        };
+        if (!editingId) payload.createdAt = serverTimestamp();
+        await setDoc(doc(db, "sections", secId), payload, { merge: true });
+        await addDoc(collection(db, "audit_logs"), {
+          actorId: state.user.uid,
+          actorName,
+          action: editingId ? "SECTION_UPDATED" : "SECTION_CREATED",
+          targetId: secId,
+          details: `${name} (${code}) — ${commune}`,
+          createdAt: serverTimestamp(),
+        });
+        state.editingSectionId = null;
+        await syncPublicStats();
+        showToast(editingId ? `Section « ${name} » mise à jour.` : `Section « ${name} » créée !`);
+        render();
+      } catch (err) {
+        showActionErr("section", err);
+      }
+    });
+  }
+  main.querySelectorAll("[data-sec-assign-form]").forEach((formEl) => {
+    formEl.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      if (!canAccessConsole()) return showToast("Accès réservé.");
+      const sectionId = formEl.dataset.secAssignForm;
+      const sec = state.sections.find((s) => s.id === sectionId);
+      const fd = new FormData(formEl);
+      const uid = String(fd.get("userId") || "").trim();
+      const role = String(fd.get("role") || "MEMBER").trim();
+      const fonction = String(fd.get("fonction") || "").trim().slice(0, 100);
+      if (!uid) return;
+      if (!state.isAdmin && role === "SUPER_ADMIN") {
+        return showToast("Action non autorisée pour ce rôle.");
+      }
+      const actorName = (state.profile ? `${state.profile.prenoms} ${state.profile.nom}`.trim() : (state.user?.displayName || "Secrétariat Général")).slice(0, 120);
+      const roleLabel = JCB_ROLES.find(([k]) => k === role)?.[1] || role;
+      const secLabel = sec?.name || sectionId;
+      try {
+        const batch = writeBatch(db);
+        const upd = {
+          sectionId,
+          role,
+          status: "ACTIVE",
+          updatedAt: serverTimestamp(),
+        };
+        if (fonction) upd.fonction = fonction;
+        batch.update(doc(db, "users", uid), upd);
+        batch.set(doc(collection(db, "notifications")), {
+          title: `Intégration à la section ${secLabel}`,
+          message: `Vous avez été intégré à « ${secLabel} » avec le rôle : ${roleLabel}${fonction ? ` (${fonction})` : ""}.`,
+          type: "SECTION_ASSIGNED",
+          targetUserId: uid,
+          createdAt: serverTimestamp(),
+        });
+        batch.set(doc(collection(db, "audit_logs")), {
+          actorId: state.user.uid,
+          actorName,
+          action: "SECTION_MEMBER_ASSIGNED",
+          targetId: uid,
+          details: `Section=${secLabel}, Rôle=${roleLabel}${fonction ? ` (${fonction})` : ""}`,
+          createdAt: serverTimestamp(),
+        });
+        await batch.commit();
+        await syncPublicStats();
+        showToast(`Membre intégré à « ${secLabel} » (${roleLabel}).`);
+      } catch (err) {
+        showActionErr("affectation section", err);
+      }
     });
   });
 
@@ -2539,6 +3358,80 @@ function render() {
         boardForm.reset();
         showToast("Membre ajouté au Bureau Exécutif.");
       } catch (err) { showActionErr("bureau", err); }
+    });
+  }
+
+  // Admin Mot du Président controls & form
+  const presFileInput = document.getElementById("presFileInput");
+  if (presFileInput) {
+    presFileInput.addEventListener("change", async () => {
+      const f = presFileInput.files?.[0];
+      if (!f) return;
+      try {
+        state.pendingPresidentPhotoUrl = await compressAnnouncementImage(f);
+        state.removePresidentPhoto = false;
+        showToast("Photo prête à être enregistrée.");
+        render();
+      } catch (err) {
+        showToast(err.message);
+      }
+    });
+  }
+  const presPreviewUrlBtn = document.getElementById("presPreviewUrlBtn");
+  if (presPreviewUrlBtn) {
+    presPreviewUrlBtn.addEventListener("click", () => {
+      const val = document.getElementById("presUrlInput")?.value.trim() || "";
+      if (!val.startsWith("https://")) return showToast("L'URL doit commencer par https://");
+      state.pendingPresidentPhotoUrl = val;
+      state.removePresidentPhoto = false;
+      render();
+    });
+  }
+  const presResetPhotoBtn = document.getElementById("presResetPhotoBtn");
+  if (presResetPhotoBtn) {
+    presResetPhotoBtn.addEventListener("click", () => {
+      state.pendingPresidentPhotoUrl = null;
+      state.removePresidentPhoto = true;
+      showToast("L'image par défaut sera restaurée lors de l'enregistrement.");
+      render();
+    });
+  }
+  const presForm = document.getElementById("presidentMessageForm");
+  if (presForm) {
+    presForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      if (!state.isAdmin) return showToast("Action réservée à l'administrateur.");
+      const fd = new FormData(presForm);
+      const title = String(fd.get("title") || "").trim().slice(0, 160);
+      const message = String(fd.get("message") || "").trim().slice(0, 4000);
+      const signature = String(fd.get("signature") || "").trim().slice(0, 120);
+      if (title.length < 2) return showToast("Le titre doit contenir au moins 2 caractères.");
+      if (message.length < 5) return showToast("Le message est trop court.");
+      const existingPhoto = state.presidentMessage?.photoDataUrl;
+      const finalPhoto = state.removePresidentPhoto
+        ? ""
+        : (isSafeLogoUrl(state.pendingPresidentPhotoUrl)
+            ? state.pendingPresidentPhotoUrl
+            : (isSafeLogoUrl(existingPhoto) ? existingPhoto : ""));
+      const actorName = (state.profile ? `${state.profile.prenoms} ${state.profile.nom}`.trim() : (state.user?.displayName || "Admin JCB")).slice(0, 120);
+      const payload = {
+        title,
+        message,
+        version: (state.presidentMessage?.version ?? 0) + 1,
+        updatedBy: actorName,
+        updatedAt: serverTimestamp(),
+      };
+      if (signature) payload.signature = signature;
+      if (finalPhoto) payload.photoDataUrl = finalPhoto;
+      try {
+        await setDoc(doc(db, "public_config", "president_message"), payload);
+        state.pendingPresidentPhotoUrl = null;
+        state.removePresidentPhoto = false;
+        showToast("Mot du Président mis à jour !");
+        render();
+      } catch (err) {
+        showActionErr("Mot du Président", err);
+      }
     });
   }
 
@@ -2823,5 +3716,40 @@ if (tickerNextBtn) {
   });
 }
 restartTickerTimer();
+
+// 20-minute periodic web notification reminder loop + SW notification click bridge + URL deep link (?news=)
+setInterval(() => {
+  dispatchUnseenNewsReminders(true);
+}, 60 * 1000);
+
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible") {
+    dispatchUnseenNewsReminders(false);
+  }
+});
+
+if ("serviceWorker" in navigator) {
+  navigator.serviceWorker.addEventListener("message", (event) => {
+    if (event.data?.type === "JCB_OPEN_NEWS" && event.data?.newsId) {
+      const found = state.news.find((n) => n.id === event.data.newsId);
+      if (found) openNewsDetailModal(found);
+    }
+  });
+}
+
+try {
+  const params = new URLSearchParams(window.location.search);
+  const deepNewsId = params.get("news");
+  if (deepNewsId) {
+    const checkDeepNews = setInterval(() => {
+      const found = state.news.find((n) => n.id === deepNewsId);
+      if (found) {
+        openNewsDetailModal(found);
+        clearInterval(checkDeepNews);
+      }
+    }, 350);
+    setTimeout(() => clearInterval(checkDeepNews), 10000);
+  }
+} catch {}
 
 render();

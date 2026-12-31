@@ -93,6 +93,12 @@ h1, h2, h3, .serif {
   width: 100%;
 }
 
+@media (max-width: 779px) {
+  .ticker-bar {
+    display: none !important;
+  }
+}
+
 .ticker-inner {
   max-width: 1120px;
   margin: 0 auto;
@@ -412,14 +418,33 @@ h1, h2, h3, .serif {
   color: var(--gold);
 }
 
-/* Live KPI Grid */
+/* Live KPI Grid & Unified Panel */
+.kpi-panel {
+  background: var(--surface);
+  border: 1px solid var(--outline);
+  border-radius: var(--radius-lg);
+  padding: 18px;
+  box-shadow: var(--shadow);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
 .live-header {
   display: flex;
   align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
   gap: 8px;
-  font-size: 0.85rem;
-  color: var(--ink-muted);
-  font-weight: 600;
+  font-size: 0.9rem;
+  color: var(--ink);
+  font-weight: 700;
+}
+
+.live-header-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 
 @keyframes pulseDot {
@@ -436,6 +461,11 @@ h1, h2, h3, .serif {
   animation: pulseDot 1.6s ease-in-out infinite;
 }
 
+@keyframes tileFadeUp {
+  from { opacity: 0; transform: translateY(10px) scale(0.98); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
 .grid {
   display: grid;
   gap: 12px;
@@ -444,6 +474,19 @@ h1, h2, h3, .serif {
 .grid-2 { grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); }
 .grid-4 { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
 
+.grid-kpi {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  align-items: stretch;
+}
+
+@media (min-width: 680px) {
+  .grid-kpi {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
 .kpi {
   background: var(--surface);
   border: 1px solid var(--outline);
@@ -451,16 +494,116 @@ h1, h2, h3, .serif {
   padding: 16px;
 }
 
-.kpi .val {
+.kpi-tile {
+  background: var(--surface-variant);
+  border: 1px solid var(--outline);
+  border-radius: 16px;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 112px;
+  transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.22s ease, box-shadow 0.24s ease;
+  animation: tileFadeUp 0.4s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.kpi-tile:nth-child(2) { animation-delay: 0.05s; }
+.kpi-tile:nth-child(3) { animation-delay: 0.1s; }
+.kpi-tile:nth-child(4) { animation-delay: 0.15s; }
+
+.kpi-tile:hover {
+  transform: translateY(-2px);
+  border-color: var(--primary);
+  box-shadow: 0 8px 20px rgba(7, 58, 35, 0.12);
+}
+
+.kpi-tile-icon {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  background: var(--primary-container);
+  color: var(--on-primary-container);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1.05rem;
+}
+
+.kpi .val,
+.kpi-tile .val {
   font-family: 'Playfair Display', serif;
-  font-size: 1.9rem;
+  font-size: clamp(1.55rem, 2.5vw, 1.95rem);
+  line-height: 1.1;
   font-weight: 700;
   color: var(--primary);
 }
 
-.kpi .lbl {
+.kpi .lbl,
+.kpi-tile .lbl {
   font-size: 0.82rem;
+  font-weight: 600;
   color: var(--ink-muted);
+}
+
+/* Mot du Président Card */
+.president-card {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 18px;
+  align-items: center;
+}
+
+@media (min-width: 720px) {
+  .president-card {
+    grid-template-columns: minmax(220px, 320px) minmax(0, 1fr);
+    gap: 24px;
+  }
+}
+
+.president-media {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  border-radius: 16px;
+  overflow: hidden;
+  background: linear-gradient(135deg, #073A23, #0D5736);
+  border: 1px solid var(--outline);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.president-media.zoomable {
+  cursor: zoom-in;
+}
+
+.president-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.president-text {
+  font-size: 0.96rem;
+  line-height: 1.62;
+  color: var(--ink);
+  white-space: pre-line;
+  transition: max-height 0.28s ease;
+}
+
+.president-text.clamped {
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.president-signature {
+  font-size: 0.85rem;
+  font-weight: 700;
+  color: var(--primary);
 }
 
 /* Badges & chips */
@@ -639,6 +782,10 @@ h1, h2, h3, .serif {
 
 .bottom-nav[data-cols="3"] {
   grid-template-columns: repeat(3, 1fr);
+}
+
+.bottom-nav[data-cols="4"] {
+  grid-template-columns: repeat(4, 1fr);
 }
 
 .bottom-nav button {
@@ -1268,4 +1415,189 @@ h1, h2, h3, .serif {
   gap: 12px;
   font-size: 0.8rem;
   color: rgba(243, 250, 246, 0.72);
+}
+
+/* Compact Hero so Position 1 Chiffres en temps réel fits immediately on screen */
+.hero.hero-compact {
+  padding: 18px 18px;
+  gap: 10px;
+  border-radius: 20px;
+}
+
+.hero.hero-compact .hero-content {
+  gap: 8px;
+}
+
+.hero.hero-compact h2 {
+  font-size: clamp(1.32rem, 2.7vw, 1.85rem);
+}
+
+.hero.hero-compact p {
+  font-size: 0.9rem;
+  line-height: 1.4;
+}
+
+/* JCB Branded Notifications Spotlight Card */
+.notif-spotlight-card {
+  position: relative;
+  overflow: hidden;
+  border: 1.5px solid rgba(217, 164, 25, 0.52);
+  background: linear-gradient(135deg, var(--surface) 0%, var(--primary-container) 100%);
+  animation: tileFadeUp 0.36s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.notif-spotlight-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.notif-brand-cluster {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  flex: 1;
+}
+
+.notif-jcb-logo {
+  width: 48px;
+  height: 48px;
+  border-radius: 999px;
+  border: 2px solid var(--gold);
+  background: #FFFFFF;
+  overflow: hidden;
+  flex-shrink: 0;
+  box-shadow: 0 4px 12px rgba(7, 58, 35, 0.18);
+}
+
+.notif-jcb-logo img,
+.notif-jcb-logo svg {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.notif-jcb-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: var(--forest);
+  color: #FFFFFF;
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+}
+
+.notif-dot-pulse {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--gold);
+  display: inline-block;
+  animation: pulseDot 1.5s ease-in-out infinite;
+}
+
+.notif-reminder-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--secondary-container);
+  color: var(--on-secondary-container);
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+
+.notif-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.notif-item-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 11px 12px;
+  border-radius: 14px;
+  background: var(--surface);
+  border: 1px solid var(--outline);
+  transition: transform 0.16s ease, border-color 0.16s ease;
+}
+
+.notif-item-row.clickable {
+  cursor: pointer;
+}
+
+.notif-item-row.clickable:hover {
+  transform: translateY(-1px);
+  border-color: var(--gold);
+}
+
+.notif-item-row.unread {
+  border-left: 4px solid var(--gold);
+}
+
+.notif-item-main {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.notif-item-title {
+  font-size: 0.92rem;
+  font-weight: 700;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.notif-item-body {
+  font-size: 0.82rem;
+  color: var(--ink-muted);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.notif-actions-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+/* Admin Sections & Member pills */
+.section-admin-card {
+  border-left: 4px solid var(--primary);
+}
+
+.section-members-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.member-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--surface-variant);
+  border: 1px solid var(--outline);
+  font-size: 0.78rem;
+  font-weight: 600;
 }

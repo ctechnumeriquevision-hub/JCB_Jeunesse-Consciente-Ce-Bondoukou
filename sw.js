@@ -1,4 +1,4 @@
-const CACHE_NAME = "jcb-bondoukou-pwa-v1";
+const CACHE_NAME = "jcb-bondoukou-pwa-v2";
 const PRECACHE = [
   "./",
   "./index.html",
@@ -20,6 +20,24 @@ self.addEventListener("activate", (event) => {
     caches.keys().then((keys) =>
       Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k)))
     ).then(() => self.clients.claim())
+  );
+});
+
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const newsId = event.notification?.data?.newsId || "";
+  const targetUrl = newsId ? `./?news=${encodeURIComponent(newsId)}` : "./";
+  event.waitUntil(
+    self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((clients) => {
+      for (const client of clients) {
+        if ("focus" in client) {
+          client.focus();
+          if (newsId) client.postMessage({ type: "JCB_OPEN_NEWS", newsId });
+          return;
+        }
+      }
+      if (self.clients.openWindow) return self.clients.openWindow(targetUrl);
+    })
   );
 });
 

@@ -428,6 +428,19 @@ data class AppBranding(
 
 @Keep
 @IgnoreExtraProperties
+data class PresidentMessage(
+    @DocumentId val id: String = "",
+    val title: String = "",
+    val message: String = "",
+    val signature: String? = null,
+    val photoDataUrl: String? = null,
+    val version: Long = 0L,
+    val updatedBy: String? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
 data class AppUpdateInfo(
     @DocumentId val id: String = "",
     val versionCode: Long = 0L,

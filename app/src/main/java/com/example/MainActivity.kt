@@ -1,10 +1,15 @@
 package com.example
 
+import android.Manifest
+import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
@@ -68,6 +73,7 @@ import com.example.data.JcbReferenceData
 import com.example.data.JcbRepository
 import com.example.data.NewsItem
 import com.example.data.NewsStatus
+import com.example.data.PresidentMessage
 import com.example.data.PublicStats
 import com.example.data.UiState
 import com.example.data.formatFirebaseAuthError
@@ -82,7 +88,12 @@ import com.example.ui.components.JcbErrorBox
 import com.example.ui.components.JcbLoadingBox
 import com.example.ui.components.JcbNewsDetailDialog
 import com.example.ui.components.LocalJcbBranding
+import com.example.notifications.AnnouncementReminderWorker
+import com.example.notifications.JcbNotificationHelper
+import com.example.notifications.JcbSeenPrefs
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import com.example.ui.screens.AboutScreen
 import com.example.ui.screens.AdminDashboardScreen
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.CommunityHubScreen
@@ -112,24 +123,45 @@ private enum class JcbTab(
 }
 
 class MainActivity : ComponentActivity() {
+    private val pendingOpenNewsIdState = mutableStateOf<String?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        JcbNotificationHelper.ensureChannel(this)
+        AnnouncementReminderWorker.schedulePeriodicReminders(this)
+        pendingOpenNewsIdState.value = intent?.getStringExtra(JcbNotificationHelper.EXTRA_OPEN_NEWS_ID)
         setContent {
             JcbTheme {
                 Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                    JcbAppRoot()
+                    JcbAppRoot(
+                        pendingOpenNewsId = pendingOpenNewsIdState.value,
+                        onConsumePendingNewsId = { pendingOpenNewsIdState.value = null }
+                    )
                 }
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val openNewsId = intent.getStringExtra(JcbNotificationHelper.EXTRA_OPEN_NEWS_ID)
+        if (!openNewsId.isNullOrBlank()) {
+            pendingOpenNewsIdState.value = openNewsId
         }
     }
 }
 
 @Composable
-private fun JcbAppRoot() {
+private fun JcbAppRoot(
+    pendingOpenNewsId: String? = null,
+    onConsumePendingNewsId: () -> Unit = {}
+) {
     var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
     var currentTab by remember { mutableStateOf(JcbTab.HOME) }
     var showAuthOverlay by remember { mutableStateOf(false) }
+    var showAboutOverlay by remember { mutableStateOf(false) }
     var isCreatingProfile by remember { mutableStateOf(false) }
 
     DisposableEffect(Unit) {
@@ -146,6 +178,41 @@ private fun JcbAppRoot() {
     val user = currentUser
     val appContext = LocalContext.current
     val appScope = rememberCoroutineScope()
+    var hasNotificationPermission by remember {
+        mutableStateOf(JcbNotificationHelper.hasNotificationPermission(appContext))
+    }
+    var seenNewsIds by remember {
+        mutableStateOf(JcbSeenPrefs.getSeenNewsIds(appContext))
+    }
+    var notificationsPaused by remember {
+        mutableStateOf(JcbSeenPrefs.getNotificationsPaused(appContext))
+    }
+    val permissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        hasNotificationPermission = granted || JcbNotificationHelper.hasNotificationPermission(appContext)
+    }
+    val requestNotificationPermission = {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            hasNotificationPermission = true
+        }
+    }
+    val markNewsSeen: (String) -> Unit = { newsId ->
+        seenNewsIds = JcbSeenPrefs.markNewsSeen(appContext, newsId)
+        JcbNotificationHelper.cancelNewsNotification(appContext, newsId)
+    }
+    val markAllNewsSeen: (List<NewsItem>) -> Unit = { items ->
+        val ids = items.mapNotNull { it.id.takeIf(String::isNotBlank) }
+        seenNewsIds = JcbSeenPrefs.markAllNewsSeen(appContext, ids)
+        ids.forEach { JcbNotificationHelper.cancelNewsNotification(appContext, it) }
+    }
+    val toggleNotificationsPaused: (Boolean) -> Unit = { paused ->
+        JcbSeenPrefs.setNotificationsPaused(appContext, paused)
+        notificationsPaused = paused
+    }
+
     var firestoreUpdate by remember { mutableStateOf<AppUpdateInfo?>(null) }
     var githubUpdate by remember { mutableStateOf<AppUpdateInfo?>(null) }
     var isCheckingUpdate by remember { mutableStateOf(false) }
@@ -204,6 +271,7 @@ private fun JcbAppRoot() {
         val context = LocalContext.current
         var publicStats by remember { mutableStateOf<PublicStats?>(null) }
         var publicBranding by remember { mutableStateOf<AppBranding?>(null) }
+        var publicPresidentMsg by remember { mutableStateOf<PresidentMessage?>(null) }
         var publicNews by remember { mutableStateOf<List<com.example.data.NewsItem>>(emptyList()) }
         DisposableEffect(Unit) {
             val databaseId = context.getString(R.string.firestore_database_id)
@@ -224,6 +292,14 @@ private fun JcbAppRoot() {
                         null
                     }
                 }
+            val presReg = db.collection("public_config").document("president_message")
+                .addSnapshotListener { snap, _ ->
+                    publicPresidentMsg = if (snap != null && snap.exists()) {
+                        snap.toObject(PresidentMessage::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    } else {
+                        null
+                    }
+                }
             val newsReg = db.collection("news").whereEqualTo("status", "PUBLISHED")
                 .addSnapshotListener { snap, _ ->
                     publicNews = snap?.toObjects(com.example.data.NewsItem::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -233,7 +309,25 @@ private fun JcbAppRoot() {
             onDispose {
                 statsReg.remove()
                 brandReg.remove()
+                presReg.remove()
                 newsReg.remove()
+            }
+        }
+        LaunchedEffect(publicBranding?.logoDataUrl) {
+            JcbSeenPrefs.cacheLogoDataUrl(context, publicBranding?.logoDataUrl)
+        }
+        LaunchedEffect(publicNews, hasNotificationPermission, notificationsPaused) {
+            if (!hasNotificationPermission || notificationsPaused || publicNews.isEmpty()) return@LaunchedEffect
+            while (true) {
+                val now = System.currentTimeMillis()
+                publicNews.filter { JcbSeenPrefs.shouldNotifyNewsNow(context, it.id, now) }
+                    .take(2)
+                    .forEach { item ->
+                        val isReminder = JcbSeenPrefs.getLastRemindedAt(context, item.id) > 0L
+                        JcbNotificationHelper.showAnnouncementNotification(context, item, isReminder)
+                        JcbSeenPrefs.recordNewsReminded(context, item.id, now)
+                    }
+                delay(60_000L)
             }
         }
         CompositionLocalProvider(LocalJcbBranding provides publicBranding) {
@@ -249,22 +343,48 @@ private fun JcbAppRoot() {
                         externalScope = appScope
                     )
                 }
+            } else if (showAboutOverlay) {
+                Box(modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.navigationBars)) {
+                    AboutScreen(
+                        executiveMembers = emptyList(),
+                        canAccessFullPortal = false,
+                        onOpenStatutesHub = { showAboutOverlay = false },
+                        onBack = { showAboutOverlay = false }
+                    )
+                }
             } else {
                 val publicTabs = listOf(JcbTab.HOME, JcbTab.DUES, JcbTab.PROFILE)
                 val safePublicTab = if (currentTab in publicTabs) currentTab else JcbTab.HOME
                 val publicSlideItems = publicNews.ifEmpty { JcbReferenceData.PUBLIC_NEWS_PREVIEW }
                 var selectedSlideNews by remember { mutableStateOf<NewsItem?>(null) }
+                LaunchedEffect(pendingOpenNewsId, publicNews) {
+                    val targetId = pendingOpenNewsId
+                    if (!targetId.isNullOrBlank()) {
+                        val match = publicNews.firstOrNull { it.id == targetId }
+                        if (match != null) {
+                            markNewsSeen(match.id)
+                            selectedSlideNews = match
+                            currentTab = JcbTab.HOME
+                            onConsumePendingNewsId()
+                        }
+                    }
+                }
                 JcbAdaptiveScaffold(
                     visibleTabs = publicTabs,
                     currentTab = safePublicTab,
                     onSelectTab = { currentTab = it },
                     snackbarHostState = remember { SnackbarHostState() },
-                    topBar = {
+                    topBar = { isWide ->
                         androidx.compose.foundation.layout.Column {
-                            JcbAnnouncementSlideBar(
-                                items = publicSlideItems,
-                                onSelectNews = { selectedSlideNews = it }
-                            )
+                            if (isWide) {
+                                JcbAnnouncementSlideBar(
+                                    items = publicSlideItems,
+                                    onSelectNews = {
+                                        if (it.id.isNotBlank()) markNewsSeen(it.id)
+                                        selectedSlideNews = it
+                                    }
+                                )
+                            }
                             val upd = availableUpdate
                             if (upd != null && (upd.mandatory || dismissedUpdateCode != upd.versionCode)) {
                                 JcbAppUpdateBanner(
@@ -283,16 +403,26 @@ private fun JcbAppRoot() {
                                 canAccessFullPortal = false,
                                 memberDisplayName = null,
                                 memberStatusLabel = null,
-                                unreadNotifications = 0,
+                                unreadNotifications = publicNews.count { it.id.isNotBlank() && it.id !in seenNewsIds },
                                 newsItems = publicNews,
+                                seenNewsIds = seenNewsIds,
+                                memberNotifications = emptyList(),
+                                readNotifIds = emptySet(),
+                                hasNotificationPermission = hasNotificationPermission,
+                                notificationsPaused = notificationsPaused,
                                 activities = emptyList(),
-                                executiveMembers = emptyList(),
+                                presidentMessage = publicPresidentMsg,
                                 liveSectionCount = null,
                                 liveProjectCount = null,
                                 liveActivityCount = null,
                                 liveNewsCount = if (publicNews.isNotEmpty()) publicNews.size else null,
                                 publicStats = publicStats,
+                                onRequestNotificationPermission = requestNotificationPermission,
+                                onToggleNotificationsPaused = toggleNotificationsPaused,
+                                onMarkNewsSeen = markNewsSeen,
+                                onMarkAllNewsSeen = { markAllNewsSeen(publicNews) },
                                 onJoinClick = { showAuthOverlay = true },
+                                onOpenAbout = { showAboutOverlay = true },
                                 onOpenHub = { currentTab = JcbTab.HOME },
                                 onOpenProjects = { currentTab = JcbTab.HOME },
                                 onOpenDues = { currentTab = JcbTab.DUES },
@@ -341,6 +471,15 @@ private fun JcbAppRoot() {
                 authDisplayName = user.displayName,
                 isCreatingProfile = isCreatingProfile,
                 currentTab = currentTab,
+                seenNewsIds = seenNewsIds,
+                hasNotificationPermission = hasNotificationPermission,
+                notificationsPaused = notificationsPaused,
+                pendingOpenNewsId = pendingOpenNewsId,
+                onConsumePendingNewsId = onConsumePendingNewsId,
+                onRequestNotificationPermission = requestNotificationPermission,
+                onToggleNotificationsPaused = toggleNotificationsPaused,
+                onMarkNewsSeen = markNewsSeen,
+                onMarkAllNewsSeen = markAllNewsSeen,
                 availableUpdate = availableUpdate,
                 isCheckingUpdate = isCheckingUpdate,
                 dismissedUpdateCode = dismissedUpdateCode,
@@ -375,6 +514,15 @@ private fun AuthenticatedJcbWorkspace(
     authDisplayName: String?,
     isCreatingProfile: Boolean,
     currentTab: JcbTab,
+    seenNewsIds: Set<String>,
+    hasNotificationPermission: Boolean,
+    notificationsPaused: Boolean,
+    pendingOpenNewsId: String?,
+    onConsumePendingNewsId: () -> Unit,
+    onRequestNotificationPermission: () -> Unit,
+    onToggleNotificationsPaused: (Boolean) -> Unit,
+    onMarkNewsSeen: (String) -> Unit,
+    onMarkAllNewsSeen: (List<NewsItem>) -> Unit,
     availableUpdate: AppUpdateInfo?,
     isCheckingUpdate: Boolean,
     dismissedUpdateCode: Long,
@@ -406,6 +554,7 @@ private fun AuthenticatedJcbWorkspace(
     val isAdmin by vm.isAdmin.collectAsStateWithLifecycle()
     val isExecutiveBoard by vm.isExecutiveBoard.collectAsStateWithLifecycle()
     val canModerateNews by vm.canModerateNews.collectAsStateWithLifecycle()
+    val canAccessConsole by vm.canAccessConsole.collectAsStateWithLifecycle()
     val isCommOfficer by vm.isCommOfficer.collectAsStateWithLifecycle()
     val hasAssignedRole by vm.hasAssignedRole.collectAsStateWithLifecycle()
     val isBusy by vm.isBusy.collectAsStateWithLifecycle()
@@ -422,11 +571,13 @@ private fun AuthenticatedJcbWorkspace(
     val readNotifIds by vm.readNotificationIds.collectAsStateWithLifecycle()
     val publicStats by vm.publicStats.collectAsStateWithLifecycle()
     val branding by vm.branding.collectAsStateWithLifecycle()
+    val presidentMessage by vm.presidentMessage.collectAsStateWithLifecycle()
     val allUsersState by vm.allUsers.collectAsStateWithLifecycle()
     val requestsState by vm.membershipRequests.collectAsStateWithLifecycle()
     val auditState by vm.auditLogs.collectAsStateWithLifecycle()
 
     var showAdminScreen by remember { mutableStateOf(false) }
+    var showAboutScreen by remember { mutableStateOf(false) }
 
     LaunchedEffect(feedback) {
         feedback?.let { msg ->
@@ -449,14 +600,46 @@ private fun AuthenticatedJcbWorkspace(
 
     val profile = (profileState as? UiState.Success)?.data
     val actorName = profile?.fullName?.takeIf { it.isNotBlank() } ?: authDisplayName ?: authEmail ?: "Membre JCB"
-    val unreadCount = notifs.count { it.id !in readNotifIds }
+    val publishedNews = remember(news) { news.filter { it.statusEnum == NewsStatus.PUBLISHED } }
+    val unreadCount = notifs.count { it.id !in readNotifIds } + publishedNews.count { it.id.isNotBlank() && it.id !in seenNewsIds }
+
+    LaunchedEffect(branding?.logoDataUrl) {
+        JcbSeenPrefs.cacheLogoDataUrl(context, branding?.logoDataUrl)
+    }
+
+    LaunchedEffect(notifs, readNotifIds, hasNotificationPermission, notificationsPaused) {
+        if (!hasNotificationPermission || notificationsPaused) return@LaunchedEffect
+        notifs.filter { it.id.isNotBlank() && it.id !in readNotifIds && !JcbSeenPrefs.isNotifDispatched(context, it.id) }
+            .take(2)
+            .forEach { item ->
+                JcbNotificationHelper.showMemberNotification(context, item)
+                JcbSeenPrefs.markNotifDispatched(context, item.id)
+            }
+    }
+
+    LaunchedEffect(publishedNews, seenNewsIds, hasNotificationPermission, notificationsPaused) {
+        if (!hasNotificationPermission || notificationsPaused || publishedNews.isEmpty()) return@LaunchedEffect
+        while (true) {
+            val now = System.currentTimeMillis()
+            publishedNews.filter { JcbSeenPrefs.shouldNotifyNewsNow(context, it.id, now) }
+                .take(2)
+                .forEach { item ->
+                    val isReminder = JcbSeenPrefs.getLastRemindedAt(context, item.id) > 0L
+                    JcbNotificationHelper.showAnnouncementNotification(context, item, isReminder)
+                    JcbSeenPrefs.recordNewsReminded(context, item.id, now)
+                }
+            delay(60_000L)
+        }
+    }
 
     CompositionLocalProvider(LocalJcbBranding provides branding) {
-        if (showAdminScreen && isAdmin) {
+        if (showAdminScreen && canAccessConsole) {
             Box(modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.navigationBars)) {
                 AdminDashboardScreen(
                     actorName = actorName,
+                    isSuperAdmin = isAdmin,
                     branding = branding,
+                    presidentMessage = presidentMessage,
                     users = allUsers,
                     requests = requests,
                     sections = sections,
@@ -467,10 +650,10 @@ private fun AuthenticatedJcbWorkspace(
                     auditLogs = auditLogs,
                     isBusy = isBusy,
                     onPublishNews = { t, s, c, cat, pin, img ->
-                        vm.publishNews(t, s, c, cat, actorName, profile?.role ?: "SUPER_ADMIN", pin, img, publishImmediately = true)
+                        vm.publishNews(t, s, c, cat, actorName, profile?.role ?: if (isAdmin) "SUPER_ADMIN" else "SECRETARY_GENERAL", pin, img, publishImmediately = true)
                     },
                     onUpdateNews = { id, t, s, c, cat, pin, img, removeImg ->
-                        vm.updateNews(id, t, s, c, cat, pin, img, removeImg, publishImmediately = true, actorName = actorName, canAudit = isAdmin)
+                        vm.updateNews(id, t, s, c, cat, pin, img, removeImg, publishImmediately = true, actorName = actorName, canAudit = canAccessConsole)
                     },
                     onModerateNews = { id, t, st, note, pin ->
                         vm.moderateNews(id, t, st, note, actorName, pin)
@@ -479,11 +662,17 @@ private fun AuthenticatedJcbWorkspace(
                     onReviewRequest = { targetUid, approve, num, role, note ->
                         vm.reviewMembership(targetUid, approve, num, role, note, actorName)
                     },
-                    onUpdateMember = { targetUid, status, role, fn ->
-                        vm.updateMemberRole(targetUid, status, role, fn, actorName)
+                    onUpdateMember = { targetUid, status, role, fn, secId ->
+                        vm.updateMemberRole(targetUid, status, role, fn, secId, actorName)
+                    },
+                    onSaveSection = { secId, name, code, commune, desc, leaderName, leaderRole, schedule, count ->
+                        vm.saveSection(secId, name, code, commune, desc, leaderName, leaderRole, schedule, count, actorName)
                     },
                     onSaveExecutiveMember = { id, name, pos, comm, mand, bio, order ->
                         vm.saveExecutiveMember(id, name, pos, comm, mand, bio, order, actorName)
+                    },
+                    onSavePresidentMessage = { title, msg, sig, photo, removePhoto ->
+                        vm.updatePresidentMessage(title, msg, sig, photo, removePhoto, actorName)
                     },
                     onUpdateBrandingLogo = { logoDataUrl -> vm.updateBrandingLogo(logoDataUrl, actorName) },
                     onResetBrandingLogo = { vm.resetBrandingLogo(actorName) },
@@ -495,10 +684,37 @@ private fun AuthenticatedJcbWorkspace(
             return@CompositionLocalProvider
         }
 
+        if (showAboutScreen) {
+            Box(modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.navigationBars)) {
+                AboutScreen(
+                    executiveMembers = board,
+                    canAccessFullPortal = hasAssignedRole,
+                    onOpenStatutesHub = {
+                        showAboutScreen = false
+                        if (hasAssignedRole) onSelectTab(JcbTab.HUB)
+                    },
+                    onBack = { showAboutScreen = false }
+                )
+            }
+            return@CompositionLocalProvider
+        }
+
     val visibleTabs = if (hasAssignedRole) JcbTab.entries else listOf(JcbTab.HOME, JcbTab.DUES, JcbTab.PROFILE)
     val safeTab = if (currentTab in visibleTabs) currentTab else JcbTab.HOME
-    val publishedSlideNews = remember(news) { news.filter { it.statusEnum == NewsStatus.PUBLISHED } }
+    val publishedSlideNews = publishedNews
     var selectedSlideNews by remember { mutableStateOf<NewsItem?>(null) }
+    LaunchedEffect(pendingOpenNewsId, publishedNews) {
+        val targetId = pendingOpenNewsId
+        if (!targetId.isNullOrBlank()) {
+            val match = publishedNews.firstOrNull { it.id == targetId }
+            if (match != null) {
+                onMarkNewsSeen(match.id)
+                selectedSlideNews = match
+                onSelectTab(JcbTab.HOME)
+                onConsumePendingNewsId()
+            }
+        }
+    }
     LaunchedEffect(hasAssignedRole, currentTab) {
         if (!hasAssignedRole && (currentTab == JcbTab.HUB || currentTab == JcbTab.PROJECTS)) {
             onSelectTab(JcbTab.HOME)
@@ -510,12 +726,17 @@ private fun AuthenticatedJcbWorkspace(
         currentTab = safeTab,
         onSelectTab = onSelectTab,
         snackbarHostState = snackbarHostState,
-        topBar = {
+        topBar = { isWide ->
             androidx.compose.foundation.layout.Column {
-                JcbAnnouncementSlideBar(
-                    items = publishedSlideNews,
-                    onSelectNews = { selectedSlideNews = it }
-                )
+                if (isWide) {
+                    JcbAnnouncementSlideBar(
+                        items = publishedSlideNews,
+                        onSelectNews = {
+                            if (it.id.isNotBlank()) onMarkNewsSeen(it.id)
+                            selectedSlideNews = it
+                        }
+                    )
+                }
                 if (availableUpdate != null && (availableUpdate.mandatory || dismissedUpdateCode != availableUpdate.versionCode)) {
                     JcbAppUpdateBanner(
                         updateInfo = availableUpdate,
@@ -552,14 +773,25 @@ private fun AuthenticatedJcbWorkspace(
                                 memberStatusLabel = if (isAdmin) "Admin" else profile?.statusEnum?.label,
                                 unreadNotifications = unreadCount,
                                 newsItems = news,
+                                seenNewsIds = seenNewsIds,
+                                memberNotifications = notifs,
+                                readNotifIds = readNotifIds,
+                                hasNotificationPermission = hasNotificationPermission,
+                                notificationsPaused = notificationsPaused,
                                 activities = activities,
-                                executiveMembers = board,
+                                presidentMessage = presidentMessage,
                                 liveSectionCount = (sectionsState as? UiState.Success)?.data?.size,
                                 liveProjectCount = (projectsState as? UiState.Success)?.data?.size,
                                 liveActivityCount = (activitiesState as? UiState.Success)?.data?.size,
-                                liveNewsCount = (newsState as? UiState.Success)?.data?.size,
+                                liveNewsCount = publishedNews.size,
                                 publicStats = publicStats,
+                                onRequestNotificationPermission = onRequestNotificationPermission,
+                                onToggleNotificationsPaused = onToggleNotificationsPaused,
+                                onMarkNewsSeen = onMarkNewsSeen,
+                                onMarkAllNewsSeen = { onMarkAllNewsSeen(publishedNews) },
+                                onMarkNotificationRead = { vm.markNotificationRead(it) },
                                 onJoinClick = { onSelectTab(JcbTab.PROFILE) },
+                                onOpenAbout = { showAboutScreen = true },
                                 onOpenHub = { if (hasAssignedRole) onSelectTab(JcbTab.HUB) },
                                 onOpenProjects = { if (hasAssignedRole) onSelectTab(JcbTab.PROJECTS) },
                                 onOpenDues = { onSelectTab(JcbTab.DUES) },
@@ -669,12 +901,17 @@ private fun AuthenticatedJcbWorkspace(
                                 authEmail = authEmail,
                                 isEmailVerified = isEmailVerified,
                                 isAdmin = isAdmin,
+                                canAccessConsole = canAccessConsole,
+                                hasNotificationPermission = hasNotificationPermission,
+                                notificationsPaused = notificationsPaused,
                                 sections = sections,
                                 notifications = notifs,
                                 readNotifIds = readNotifIds,
                                 myProjects = projects.filter { it.authorId == currentUserId },
                                 availableUpdate = availableUpdate,
                                 isCheckingUpdate = isCheckingUpdate,
+                                onRequestNotificationPermission = onRequestNotificationPermission,
+                                onToggleNotificationsPaused = onToggleNotificationsPaused,
                                 onResendVerificationEmail = {
                                     scope.launch {
                                         val res = resendEmailVerification()
@@ -759,7 +996,7 @@ private fun JcbAdaptiveScaffold(
     currentTab: JcbTab,
     onSelectTab: (JcbTab) -> Unit,
     snackbarHostState: SnackbarHostState,
-    topBar: @Composable () -> Unit = {},
+    topBar: @Composable (isWide: Boolean) -> Unit = {},
     content: @Composable (androidx.compose.foundation.layout.PaddingValues) -> Unit
 ) {
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -791,7 +1028,7 @@ private fun JcbAdaptiveScaffold(
                     }
                 }
                 Scaffold(
-                    topBar = topBar,
+                    topBar = { topBar(true) },
                     snackbarHost = { SnackbarHost(snackbarHostState) },
                     contentWindowInsets = WindowInsets(0, 0, 0, 0),
                     modifier = Modifier.weight(1f),
@@ -800,7 +1037,7 @@ private fun JcbAdaptiveScaffold(
             }
         } else {
             Scaffold(
-                topBar = topBar,
+                topBar = { topBar(false) },
                 snackbarHost = { SnackbarHost(snackbarHostState) },
                 contentWindowInsets = WindowInsets.safeDrawing,
                 bottomBar = {

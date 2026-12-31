@@ -272,21 +272,36 @@ service cloud.firestore {
         isValidTimestampBound(data.updatedAt);
     }
 
+    function isValidPresidentMessage(data) {
+      return data.title is string && data.title.size() >= 2 && data.title.size() <= 160 &&
+        data.message is string && data.message.size() >= 5 && data.message.size() <= 4000 &&
+        isOptString(data, 'signature', 120) &&
+        (!('photoDataUrl' in data) || (
+          data.photoDataUrl is string &&
+          data.photoDataUrl.size() <= 300000 &&
+          (data.photoDataUrl.matches('^data:image/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$') ||
+           data.photoDataUrl.matches('^https://.+'))
+        )) &&
+        data.version is int && data.version >= 0 && data.version <= 1000000000 &&
+        isOptString(data, 'updatedBy', 120) &&
+        isValidTimestampBound(data.updatedAt);
+    }
+
     // --- COLLECTIONS ---
 
     // Aggregate non-PII public counters for real-time display on the public home screen
     match /public_stats/{statId} {
       allow get: if statId == 'summary';
       allow list: if false;
-      allow create, update: if statId == 'summary' && isAdmin() && isValidPublicStats(incoming()) &&
+      allow create, update: if statId == 'summary' && isSgOrAdmin() && isValidPublicStats(incoming()) &&
         incoming().keys().hasAll(['sectionsCount', 'projectsCount', 'activitiesCount', 'newsCount', 'activeMembersCount', 'updatedAt']) &&
         incoming().keys().hasOnly(['sectionsCount', 'projectsCount', 'activitiesCount', 'newsCount', 'activeMembersCount', 'updatedAt']);
       allow delete: if false;
     }
 
-    // Real-time branding configuration (custom JCB logo & optional hosted web URL) & Android APK update info
+    // Real-time branding configuration (custom JCB logo & optional hosted web URL), Android APK update info, and President's Message
     match /public_config/{configId} {
-      allow get: if configId in ['branding', 'app_update'];
+      allow get: if configId in ['branding', 'app_update', 'president_message'];
       allow list: if false;
       allow create, update: if isAdmin() && (
         (configId == 'branding' && isValidPublicBranding(incoming()) &&
@@ -294,7 +309,10 @@ service cloud.firestore {
           incoming().keys().hasOnly(['logoDataUrl', 'logoVersion', 'webPortalUrl', 'updatedBy', 'updatedAt'])) ||
         (configId == 'app_update' && isValidAppUpdate(incoming()) &&
           incoming().keys().hasAll(['versionCode', 'versionName', 'apkUrl', 'updatedAt']) &&
-          incoming().keys().hasOnly(['versionCode', 'versionName', 'apkUrl', 'releaseNotes', 'mandatory', 'updatedBy', 'updatedAt']))
+          incoming().keys().hasOnly(['versionCode', 'versionName', 'apkUrl', 'releaseNotes', 'mandatory', 'updatedBy', 'updatedAt'])) ||
+        (configId == 'president_message' && isValidPresidentMessage(incoming()) &&
+          incoming().keys().hasAll(['title', 'message', 'version', 'updatedAt']) &&
+          incoming().keys().hasOnly(['title', 'message', 'signature', 'photoDataUrl', 'version', 'updatedBy', 'updatedAt']))
       );
       allow delete: if false;
     }
@@ -306,8 +324,8 @@ service cloud.firestore {
     }
 
     match /users/{userId} {
-      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
-      allow list: if isAdmin();
+      allow get: if isValidId(userId) && (isOwner(userId) || isSgOrAdmin());
+      allow list: if isSgOrAdmin();
       allow create: if isValidId(userId) && isSignedIn() && isValidMemberProfile(incoming()) &&
         incoming().userId == userId &&
         incoming().keys().hasAll(['userId', 'nom', 'prenoms', 'telephone', 'commune', 'sectionId', 'role', 'status', 'consentAccepted', 'notificationsEnabled', 'createdAt', 'updatedAt']) &&
@@ -321,6 +339,12 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt &&
         (
           isAdmin() ||
+          (
+            isSgOrAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'role', 'sectionId', 'fonction', 'memberNumber', 'updatedAt']) &&
+            existing().role != 'SUPER_ADMIN' &&
+            incoming().role != 'SUPER_ADMIN'
+          ) ||
           (isOwner(userId) && incoming().diff(existing()).affectedKeys().hasOnly(['nom', 'prenoms', 'telephone', 'commune', 'notificationsEnabled', 'updatedAt']))
         );
       allow delete: if isValidId(userId) && isAdmin();
@@ -337,8 +361,8 @@ service cloud.firestore {
     }
 
     match /membership_requests/{userId} {
-      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
-      allow list: if isAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
+      allow get: if isValidId(userId) && (isOwner(userId) || isSgOrAdmin());
+      allow list: if isSgOrAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
       allow create: if isValidId(userId) && isOwner(userId) && isValidMembershipRequest(incoming()) &&
         incoming().userId == userId &&
         incoming().status == 'PENDING' &&
@@ -347,19 +371,20 @@ service cloud.firestore {
       allow update: if isValidId(userId) && isSignedIn() && isValidMembershipRequest(incoming()) &&
         incoming().userId == existing().userId &&
         incoming().createdAt == existing().createdAt &&
-        isAdmin();
+        isSgOrAdmin();
       allow delete: if isValidId(userId) && isAdmin();
     }
 
     match /sections/{sectionId} {
       allow get: if isValidId(sectionId) && isSignedIn();
       allow list: if isSignedIn();
-      allow create: if isValidId(sectionId) && isAdmin() && isValidSection(incoming()) &&
+      allow create: if isValidId(sectionId) && isSgOrAdmin() && isValidSection(incoming()) &&
         incoming().keys().hasAll(['name', 'code', 'commune', 'description', 'leaderName', 'leaderRole', 'memberCount', 'meetingSchedule', 'createdAt', 'updatedAt']) &&
         incoming().keys().hasOnly(['name', 'code', 'commune', 'description', 'leaderName', 'leaderRole', 'memberCount', 'meetingSchedule', 'createdAt', 'updatedAt']);
-      allow update: if isValidId(sectionId) && isAdmin() && isValidSection(incoming()) &&
+      allow update: if isValidId(sectionId) && isSgOrAdmin() && isValidSection(incoming()) &&
+        incoming().keys().hasOnly(['name', 'code', 'commune', 'description', 'leaderName', 'leaderRole', 'memberCount', 'meetingSchedule', 'createdAt', 'updatedAt']) &&
         incoming().createdAt == existing().createdAt;
-      allow delete: if isValidId(sectionId) && isAdmin();
+      allow delete: if isValidId(sectionId) && isSgOrAdmin();
     }
 
     match /executive_board/{memberId} {
@@ -519,18 +544,18 @@ service cloud.firestore {
     }
 
     match /notifications/{notifId} {
-      allow get: if isValidId(notifId) && isSignedIn() && (existing().targetUserId == 'ALL' || existing().targetUserId == request.auth.uid || isAdmin());
-      allow list: if isSignedIn() && (resource.data.targetUserId == 'ALL' || resource.data.targetUserId == request.auth.uid || isAdmin());
-      allow create: if isValidId(notifId) && isAdmin() && isValidNotification(incoming()) &&
+      allow get: if isValidId(notifId) && isSignedIn() && (existing().targetUserId == 'ALL' || existing().targetUserId == request.auth.uid || isSgOrAdmin());
+      allow list: if isSignedIn() && (resource.data.targetUserId == 'ALL' || resource.data.targetUserId == request.auth.uid || isSgOrAdmin());
+      allow create: if isValidId(notifId) && isSgOrAdmin() && isValidNotification(incoming()) &&
         incoming().keys().hasAll(['title', 'message', 'type', 'targetUserId', 'createdAt']) &&
         incoming().keys().hasOnly(['title', 'message', 'type', 'targetUserId', 'createdAt']);
       allow update, delete: if isValidId(notifId) && isAdmin();
     }
 
     match /audit_logs/{logId} {
-      allow get: if isValidId(logId) && isAdmin();
-      allow list: if isAdmin();
-      allow create: if isValidId(logId) && isAdmin() && isValidAuditLog(incoming()) &&
+      allow get: if isValidId(logId) && isSgOrAdmin();
+      allow list: if isSgOrAdmin();
+      allow create: if isValidId(logId) && isSgOrAdmin() && isValidAuditLog(incoming()) &&
         incoming().actorId == request.auth.uid &&
         incoming().keys().hasAll(['actorId', 'actorName', 'action', 'targetType', 'targetId', 'details', 'createdAt']) &&
         incoming().keys().hasOnly(['actorId', 'actorName', 'action', 'targetType', 'targetId', 'details', 'createdAt']);

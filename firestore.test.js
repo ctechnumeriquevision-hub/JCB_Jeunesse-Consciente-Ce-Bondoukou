@@ -464,6 +464,48 @@ test("Public app_update config: unauth get allowed, non-admin write denied, requ
   }));
 });
 
+test("Public president_message config: unauth get allowed, non-admin write denied, validates photo & fields", async () => {
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID, {
+    email: ADMIN_EMAIL,
+    email_verified: true,
+  }).firestore();
+  const ts = pastDate();
+
+  await assertSucceeds(
+    adminDb.collection("public_config").doc("president_message").set({
+      title: "Cap sur l'action communautaire à Bondoukou",
+      message: "Chers membres, nos réunions officielles se poursuivent avec rigueur et solidarité.",
+      signature: "Le Président • JCB Bondoukou",
+      photoDataUrl: "data:image/jpeg;base64,/9j/4AAQSkZJRg==",
+      version: 1,
+      updatedBy: "Admin JCB",
+      updatedAt: ts,
+    })
+  );
+
+  await assertSucceeds(unauthDb.collection("public_config").doc("president_message").get());
+  await assertFails(aliceDb.collection("public_config").doc("president_message").update({
+    title: "Piraté",
+    updatedAt: pastDate(1000),
+  }));
+  await assertFails(adminDb.collection("public_config").doc("president_message").set({
+    title: "X",
+    message: "OK message valide",
+    version: 2,
+    updatedAt: pastDate(1000),
+  }));
+  await assertFails(adminDb.collection("public_config").doc("president_message").set({
+    title: "Titre valide",
+    message: "Message valide pour test",
+    photoDataUrl: "http://insecure.example.com/photo.jpg",
+    version: 2,
+    updatedAt: pastDate(1000),
+  }));
+  await assertFails(adminDb.collection("public_config").doc("president_message").delete());
+});
+
 test("Official JCB governance roles: admin assigns valid roles; invalid roles rejected", async () => {
   const adminDb = testEnv.authenticatedContext(ADMIN_UID, {
     email: ADMIN_EMAIL,
@@ -668,5 +710,161 @@ test("News moderation: comm officer submits PENDING only; SG flags/rejects/publi
     })
   );
   await assertSucceeds(sgDb.collection("news").doc("news_comm_1").delete());
+});
+
+test("Secretary General creates sections, assigns member roles & sections, logs audit, and cannot escalate to SUPER_ADMIN", async () => {
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID, {
+    email: ADMIN_EMAIL,
+    email_verified: true,
+  }).firestore();
+  const sgUid = "sg_sections_01";
+  const memberUid = "member_sections_01";
+  const superAdminUid = "super_sections_01";
+  const sgDb = testEnv.authenticatedContext(sgUid).firestore();
+  const memberDb = testEnv.authenticatedContext(memberUid).firestore();
+  const ts = pastDate();
+
+  await assertSucceeds(
+    adminDb.collection("users").doc(sgUid).set({
+      userId: sgUid,
+      nom: "Bamba",
+      prenoms: "Issa",
+      telephone: "+2250700000021",
+      commune: "Bondoukou",
+      sectionId: "sec_bdk_centre",
+      role: "SECRETARY_GENERAL",
+      status: "ACTIVE",
+      consentAccepted: true,
+      notificationsEnabled: true,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("users").doc(memberUid).set({
+      userId: memberUid,
+      nom: "Kouakou",
+      prenoms: "Awa",
+      telephone: "+2250700000022",
+      commune: "Bondoukou",
+      sectionId: "sec_bdk_centre",
+      role: "MEMBER",
+      status: "ACTIVE",
+      consentAccepted: true,
+      notificationsEnabled: true,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("users").doc(superAdminUid).set({
+      userId: superAdminUid,
+      nom: "Admin",
+      prenoms: "Super",
+      telephone: "+2250700000023",
+      commune: "Bondoukou",
+      sectionId: "sec_bdk_centre",
+      role: "SUPER_ADMIN",
+      status: "ACTIVE",
+      consentAccepted: true,
+      notificationsEnabled: true,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Regular member cannot create sections
+  await assertFails(
+    memberDb.collection("sections").doc("sec_unauthorized").set({
+      name: "Section Piratée",
+      code: "SEC-BAD",
+      commune: "Bondoukou",
+      description: "Non autorisé",
+      leaderName: "Awa",
+      leaderRole: "Membre",
+      memberCount: 0,
+      meetingSchedule: "Samedi 10h",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // SG creates and updates a section -> ALLOWED
+  await assertSucceeds(
+    sgDb.collection("sections").doc("sec_zanzan_nord").set({
+      name: "Section Zanzan Nord",
+      code: "SEC-ZNZN",
+      commune: "Bondoukou",
+      description: "Mobilisation jeunesse quartier Zanzan Nord.",
+      leaderName: "Awa Kouakou",
+      leaderRole: "Responsable de section",
+      memberCount: 1,
+      meetingSchedule: "Dimanche 16h00",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(
+    sgDb.collection("sections").doc("sec_zanzan_nord").update({
+      meetingSchedule: "Samedi 16h30",
+      updatedAt: pastDate(500),
+    })
+  );
+
+  // SG assigns member to the new section and promotes to SECTION_LEADER -> ALLOWED
+  await assertSucceeds(
+    sgDb.collection("users").doc(memberUid).update({
+      sectionId: "sec_zanzan_nord",
+      role: "SECTION_LEADER",
+      fonction: "Responsable Zanzan Nord",
+      updatedAt: pastDate(400),
+    })
+  );
+
+  // SG writes audit log & notification & updates public_stats -> ALLOWED
+  await assertSucceeds(
+    sgDb.collection("notifications").doc("notif_sec_01").set({
+      title: "Affectation de section",
+      message: "Vous êtes affectée à la Section Zanzan Nord.",
+      type: "ADHESION",
+      targetUserId: memberUid,
+      createdAt: pastDate(300),
+    })
+  );
+  await assertSucceeds(
+    sgDb.collection("audit_logs").doc("audit_sec_01").set({
+      actorId: sgUid,
+      actorName: "Issa Bamba",
+      action: "SECTION_CREATE",
+      targetType: "section",
+      targetId: "sec_zanzan_nord",
+      details: "Création de la section Zanzan Nord",
+      createdAt: pastDate(300),
+    })
+  );
+  await assertSucceeds(
+    sgDb.collection("public_stats").doc("summary").set({
+      sectionsCount: 4,
+      projectsCount: 2,
+      activitiesCount: 3,
+      newsCount: 3,
+      activeMembersCount: 15,
+      updatedAt: pastDate(200),
+    })
+  );
+
+  // SG CANNOT escalate a member to SUPER_ADMIN or edit an existing SUPER_ADMIN
+  await assertFails(
+    sgDb.collection("users").doc(memberUid).update({
+      role: "SUPER_ADMIN",
+      updatedAt: pastDate(100),
+    })
+  );
+  await assertFails(
+    sgDb.collection("users").doc(superAdminUid).update({
+      status: "SUSPENDED",
+      updatedAt: pastDate(100),
+    })
+  );
 });
 

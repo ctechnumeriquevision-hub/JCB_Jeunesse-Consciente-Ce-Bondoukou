@@ -284,10 +284,25 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["logoVersion", "updatedAt"]
+    },
+    "PresidentMessage": {
+      "title": "PresidentMessage",
+      "description": "Admin-editable President's message (photo, title, message, signature) displayed on Home.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "message": { "type": "string" },
+        "signature": { "type": "string" },
+        "photoDataUrl": { "type": "string" },
+        "version": { "type": "integer" },
+        "updatedBy": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "message", "version", "updatedAt"]
     }
   },
   "firestore": {
-    "/public_config/{configId}": { "schema": { "$ref": "#/entities/AppBranding" }, "description": "Real-time branding configuration (custom logo & web portal URL)." },
+    "/public_config/{configId}": { "schema": { "$ref": "#/entities/AppBranding" }, "description": "Real-time public configuration (branding, app_update, president_message)." },
     "/public_stats/{statId}": { "schema": { "$ref": "#/entities/PublicStats" }, "description": "Non-PII aggregate public summary counters." },
     "/admins/{userId}": { "schema": { "$ref": "#/entities/AdminMarker" }, "description": "Admin authorization markers." },
     "/users/{userId}": { "schema": { "$ref": "#/entities/MemberProfile" }, "description": "Private member profiles." },

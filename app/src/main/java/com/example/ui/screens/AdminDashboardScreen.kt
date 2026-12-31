@@ -83,9 +83,11 @@ import com.example.data.MembershipRequest
 import com.example.data.NewsCategory
 import com.example.data.NewsItem
 import com.example.data.NewsStatus
+import com.example.data.PresidentMessage
 import com.example.data.ProjectInitiative
 import com.example.data.Section
 import com.example.ui.components.JcbAnimatedLogo
+import com.example.ui.components.JcbDrawableImage
 import com.example.ui.components.JcbEmptyState
 import com.example.ui.components.JcbNewsImage
 import com.example.ui.components.JcbStatusBadge
@@ -96,6 +98,8 @@ import kotlinx.coroutines.launch
 private enum class AdminTab(val label: String) {
     OVERVIEW("Aperçu"),
     NEWS("Annonces"),
+    SECTIONS("Sections"),
+    PRESIDENT("Mot Président"),
     BRANDING("Logo & Web"),
     REQUESTS("Demandes"),
     MEMBERS("Membres"),
@@ -107,7 +111,9 @@ private enum class AdminTab(val label: String) {
 @Composable
 fun AdminDashboardScreen(
     actorName: String,
+    isSuperAdmin: Boolean = true,
     branding: AppBranding?,
+    presidentMessage: PresidentMessage?,
     users: List<MemberProfile>,
     requests: List<MembershipRequest>,
     sections: List<Section>,
@@ -122,8 +128,10 @@ fun AdminDashboardScreen(
     onModerateNews: (newsId: String, title: String, newStatus: NewsStatus, reviewNote: String?, pinned: Boolean) -> Unit,
     onDeleteNews: (newsId: String, title: String) -> Unit,
     onReviewRequest: (targetUid: String, approve: Boolean, memberNumber: String?, role: JcbRole, note: String) -> Unit,
-    onUpdateMember: (targetUid: String, status: MemberStatus, role: JcbRole, fonction: String?) -> Unit,
+    onUpdateMember: (targetUid: String, status: MemberStatus, role: JcbRole, fonction: String?, sectionId: String?) -> Unit,
+    onSaveSection: (sectionId: String?, name: String, code: String, commune: String, description: String, leaderName: String, leaderRole: String, meetingSchedule: String, memberCount: Long) -> Unit = { _, _, _, _, _, _, _, _, _ -> },
     onSaveExecutiveMember: (docId: String?, fullName: String, pos: String, commission: String, mandate: String, bio: String, order: Long) -> Unit,
+    onSavePresidentMessage: (title: String, message: String, signature: String?, photoDataUrl: String?, removePhoto: Boolean) -> Unit,
     onUpdateBrandingLogo: (String) -> Unit,
     onResetBrandingLogo: () -> Unit,
     onUpdateWebPortalUrl: (String?) -> Unit,
@@ -139,6 +147,14 @@ fun AdminDashboardScreen(
     var showAddBoardDialog by remember { mutableStateOf(false) }
     var moderatingNews by remember { mutableStateOf<Pair<NewsItem, NewsStatus>?>(null) }
     var editingNews by remember { mutableStateOf<NewsItem?>(null) }
+    var showSectionDialog by remember { mutableStateOf(false) }
+    var editingSection by remember { mutableStateOf<Section?>(null) }
+    var assigningSection by remember { mutableStateOf<Section?>(null) }
+
+    val visibleTabs = remember(isSuperAdmin) {
+        if (isSuperAdmin) AdminTab.entries
+        else listOf(AdminTab.OVERVIEW, AdminTab.NEWS, AdminTab.SECTIONS, AdminTab.REQUESTS, AdminTab.MEMBERS, AdminTab.AUDIT)
+    }
 
     val ext = JcbThemeTokens.extended
     val activeMembers = users.count { it.statusEnum == MemberStatus.ACTIVE }
@@ -148,7 +164,7 @@ fun AdminDashboardScreen(
 
     Column(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         TopAppBar(
-            title = { Text("Administration JCB", color = ext.onHeaderSurface) },
+            title = { Text(if (isSuperAdmin) "Administration JCB" else "Console Secrétariat Général", color = ext.onHeaderSurface) },
             navigationIcon = {
                 IconButton(onClick = onBack) {
                     Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Retour", tint = ext.onHeaderSurface)
@@ -165,10 +181,11 @@ fun AdminDashboardScreen(
                 .padding(horizontal = 16.dp, vertical = 10.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            AdminTab.entries.forEach { tab ->
+            visibleTabs.forEach { tab ->
                 val countSuffix = when (tab) {
                     AdminTab.REQUESTS -> if (pendingRequests > 0) " ($pendingRequests)" else ""
                     AdminTab.NEWS -> if (pendingNews > 0) " ($pendingNews)" else ""
+                    AdminTab.SECTIONS -> if (sections.isNotEmpty()) " (${sections.size})" else ""
                     else -> ""
                 }
                 FilterChip(
@@ -211,32 +228,62 @@ fun AdminDashboardScreen(
                     item {
                         Card(
                             shape = RoundedCornerShape(18.dp),
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(18.dp))
+                                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(18.dp))
                         ) {
                             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(Icons.Outlined.Dataset, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
-                                    Spacer(Modifier.width(8.dp))
-                                    Text("Initialisation Firestore", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onPrimaryContainer)
-                                }
+                                Text("Gestion des sections & rôles", style = MaterialTheme.typography.titleMedium, color = ext.headingColor)
                                 Text(
-                                    "Crée les 6 sections locales, les postes du bureau exécutif, une actualité de bienvenue, une réunion et les documents statutaires de référence dans Cloud Firestore.",
+                                    "Créez de nouvelles sections locales et affectez les membres avec leurs rôles officiels.",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                                 Button(
-                                    onClick = onSeedReferenceData,
-                                    enabled = !isBusy,
+                                    onClick = { selectedTab = AdminTab.SECTIONS },
                                     colors = ButtonDefaults.buttonColors(
                                         containerColor = MaterialTheme.colorScheme.primary,
                                         contentColor = MaterialTheme.colorScheme.onPrimary
                                     ),
-                                    modifier = Modifier.testTag("admin_seed_button")
+                                    modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    Text(if (isBusy) "Initialisation…" else "Initialiser les données de référence")
+                                    Text("Ouvrir l'espace Sections")
+                                }
+                            }
+                        }
+                    }
+                    if (isSuperAdmin) {
+                        item {
+                            Card(
+                                shape = RoundedCornerShape(18.dp),
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(18.dp))
+                            ) {
+                                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(Icons.Outlined.Dataset, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
+                                        Spacer(Modifier.width(8.dp))
+                                        Text("Initialisation Firestore", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                                    }
+                                    Text(
+                                        "Crée les 6 sections locales, les postes du bureau exécutif, une actualité de bienvenue, une réunion et les documents statutaires de référence dans Cloud Firestore.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
+                                    )
+                                    Button(
+                                        onClick = onSeedReferenceData,
+                                        enabled = !isBusy,
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = MaterialTheme.colorScheme.primary,
+                                            contentColor = MaterialTheme.colorScheme.onPrimary
+                                        ),
+                                        modifier = Modifier.testTag("admin_seed_button")
+                                    ) {
+                                        Text(if (isBusy) "Initialisation…" else "Initialiser les données de référence")
+                                    }
                                 }
                             }
                         }
@@ -331,6 +378,122 @@ fun AdminDashboardScreen(
                     }
                 }
 
+                AdminTab.SECTIONS -> {
+                    item {
+                        Button(
+                            onClick = {
+                                editingSection = null
+                                showSectionDialog = true
+                            },
+                            enabled = !isBusy,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("admin_create_section_button")
+                        ) {
+                            Icon(Icons.Outlined.PersonAdd, contentDescription = null)
+                            Spacer(Modifier.width(8.dp))
+                            Text("Créer une nouvelle section JCB")
+                        }
+                    }
+                    if (sections.isEmpty()) {
+                        item {
+                            JcbEmptyState(
+                                "Aucune section enregistrée",
+                                "Créez une section ci-dessus pour organiser les membres par zone."
+                            )
+                        }
+                    } else {
+                        items(sections, key = { it.id }) { sec ->
+                            val sectionMembers = users.filter { it.sectionId == sec.id }
+                            val displayCount = maxOf(sec.memberCount.toInt(), sectionMembers.size)
+                            Card(
+                                shape = RoundedCornerShape(18.dp),
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(18.dp))
+                            ) {
+                                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(sec.name, style = MaterialTheme.typography.titleMedium, color = ext.headingColor)
+                                            Text("${sec.code} • ${sec.commune}", style = MaterialTheme.typography.bodySmall, color = ext.accentIcon)
+                                        }
+                                        JcbStatusBadge(
+                                            "$displayCount membre(s)",
+                                            MaterialTheme.colorScheme.primaryContainer,
+                                            MaterialTheme.colorScheme.onPrimaryContainer
+                                        )
+                                    }
+                                    if (sec.description.isNotBlank()) {
+                                        Text(sec.description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                    Text(
+                                        "Responsable : ${sec.leaderName.ifBlank { "À désigner" }} (${sec.leaderRole}) • ${sec.meetingSchedule}",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    if (sectionMembers.isNotEmpty()) {
+                                        Row(
+                                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            sectionMembers.take(6).forEach { member ->
+                                                JcbStatusBadge(
+                                                    "${member.fullName} (${member.roleEnum.label})",
+                                                    MaterialTheme.colorScheme.surfaceVariant,
+                                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                        }
+                                    }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                        OutlinedButton(
+                                            onClick = {
+                                                editingSection = sec
+                                                showSectionDialog = true
+                                            },
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Icon(Icons.Outlined.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text("Modifier")
+                                        }
+                                        Button(
+                                            onClick = { assigningSection = sec },
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = MaterialTheme.colorScheme.primary,
+                                                contentColor = MaterialTheme.colorScheme.onPrimary
+                                            ),
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Text("Affecter un membre")
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                AdminTab.PRESIDENT -> {
+                    item {
+                        PresidentMessageAdminCard(
+                            presidentMessage = presidentMessage,
+                            isBusy = isBusy,
+                            onSave = onSavePresidentMessage
+                        )
+                    }
+                }
+
                 AdminTab.BRANDING -> {
                     item {
                         BrandingAdminCard(
@@ -402,6 +565,8 @@ fun AdminDashboardScreen(
                         item { JcbEmptyState("Aucun membre trouvé", "Modifiez votre recherche.") }
                     } else {
                         items(filtered, key = { it.id }) { m ->
+                            val secLabel = sections.firstOrNull { it.id == m.sectionId }?.name ?: m.sectionId
+                            val canEditMember = isSuperAdmin || m.roleEnum != JcbRole.SUPER_ADMIN
                             Card(
                                 shape = RoundedCornerShape(16.dp),
                                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -413,9 +578,15 @@ fun AdminDashboardScreen(
                                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                         Text(m.fullName, style = MaterialTheme.typography.titleSmall, color = ext.headingColor)
                                         Text("${m.roleEnum.label} • ${m.statusEnum.label}", style = MaterialTheme.typography.bodySmall, color = ext.accentIcon)
-                                        Text(m.memberNumber ?: "N° non attribué", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Text(
+                                            "${m.memberNumber ?: "N° non attribué"} • Section : $secLabel",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
                                     }
-                                    OutlinedButton(onClick = { editingMember = m }) { Text("Gérer") }
+                                    if (canEditMember) {
+                                        OutlinedButton(onClick = { editingMember = m }) { Text("Gérer") }
+                                    }
                                 }
                             }
                         }
@@ -549,9 +720,13 @@ fun AdminDashboardScreen(
     }
 
     editingMember?.let { m ->
-        var status by remember { mutableStateOf(m.statusEnum) }
-        var role by remember { mutableStateOf(m.roleEnum) }
-        var fonction by remember { mutableStateOf(m.fonction ?: "") }
+        var status by remember(m.userId) { mutableStateOf(m.statusEnum) }
+        var role by remember(m.userId) { mutableStateOf(m.roleEnum) }
+        var sectionId by remember(m.userId) { mutableStateOf(m.sectionId) }
+        var fonction by remember(m.userId) { mutableStateOf(m.fonction ?: "") }
+        val assignableRoles = remember(isSuperAdmin) {
+            JcbRole.entries.filter { isSuperAdmin || it != JcbRole.SUPER_ADMIN }
+        }
         AlertDialog(
             onDismissRequest = { editingMember = null },
             title = { Text("Gérer ${m.fullName}") },
@@ -561,9 +736,19 @@ fun AdminDashboardScreen(
                     Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         MemberStatus.entries.forEach { s -> FilterChip(selected = status == s, onClick = { status = s }, label = { Text(s.label) }) }
                     }
+                    Text("Section :", style = MaterialTheme.typography.labelMedium)
+                    Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        sections.forEach { sec ->
+                            FilterChip(
+                                selected = sectionId == sec.id,
+                                onClick = { sectionId = sec.id },
+                                label = { Text(sec.name) }
+                            )
+                        }
+                    }
                     Text("Rôle :", style = MaterialTheme.typography.labelMedium)
                     Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        JcbRole.entries.forEach { r -> FilterChip(selected = role == r, onClick = { role = r }, label = { Text(r.label) }) }
+                        assignableRoles.forEach { r -> FilterChip(selected = role == r, onClick = { role = r }, label = { Text(r.label) }) }
                     }
                     OutlinedTextField(fonction, { fonction = it }, label = { Text("Fonction / Responsabilité") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 }
@@ -571,7 +756,7 @@ fun AdminDashboardScreen(
             confirmButton = {
                 Button(
                     onClick = {
-                        onUpdateMember(m.userId, status, role, fonction.ifBlank { null })
+                        onUpdateMember(m.userId, status, role, fonction.ifBlank { null }, sectionId.ifBlank { null })
                         editingMember = null
                     },
                     colors = ButtonDefaults.buttonColors(
@@ -581,6 +766,121 @@ fun AdminDashboardScreen(
                 ) { Text("Enregistrer") }
             },
             dismissButton = { TextButton(onClick = { editingMember = null }) { Text("Annuler") } }
+        )
+    }
+
+    if (showSectionDialog) {
+        val current = editingSection
+        var name by remember(current?.id) { mutableStateOf(current?.name.orEmpty()) }
+        var code by remember(current?.id) { mutableStateOf(current?.code.orEmpty()) }
+        var commune by remember(current?.id) { mutableStateOf(current?.commune ?: "Bondoukou") }
+        var description by remember(current?.id) { mutableStateOf(current?.description.orEmpty()) }
+        var leaderName by remember(current?.id) { mutableStateOf(current?.leaderName.orEmpty()) }
+        var leaderRole by remember(current?.id) { mutableStateOf(current?.leaderRole ?: "Responsable de section") }
+        var meetingSchedule by remember(current?.id) { mutableStateOf(current?.meetingSchedule ?: "Samedi 16h00") }
+        var formError by remember { mutableStateOf<String?>(null) }
+        AlertDialog(
+            onDismissRequest = {
+                showSectionDialog = false
+                editingSection = null
+            },
+            title = { Text(if (current == null) "Créer une section JCB" else "Modifier ${current.name}") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(name, { name = it }, label = { Text("Nom de la section *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(code, { code = it }, label = { Text("Code (ex. SEC-ZNZN) *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(commune, { commune = it }, label = { Text("Commune / Quartier *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(leaderName, { leaderName = it }, label = { Text("Responsable désigné") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(leaderRole, { leaderRole = it }, label = { Text("Titre du responsable") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(meetingSchedule, { meetingSchedule = it }, label = { Text("Créneau de réunion") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(description, { description = it }, label = { Text("Description / Zone couverte") }, minLines = 2, modifier = Modifier.fillMaxWidth())
+                    if (formError != null) {
+                        Text(formError!!, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        if (name.trim().length < 2 || code.trim().length < 2 || commune.trim().length < 2) {
+                            formError = "Nom, code et commune sont obligatoires (2 car. min)."
+                        } else {
+                            val count = current?.let { c -> maxOf(c.memberCount, users.count { it.sectionId == c.id }.toLong()) } ?: 0L
+                            onSaveSection(current?.id, name, code, commune, description, leaderName, leaderRole, meetingSchedule, count)
+                            showSectionDialog = false
+                            editingSection = null
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary
+                    )
+                ) { Text(if (current == null) "Créer la section" else "Enregistrer") }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    showSectionDialog = false
+                    editingSection = null
+                }) { Text("Annuler") }
+            }
+        )
+    }
+
+    assigningSection?.let { sec ->
+        val eligibleUsers = remember(users, isSuperAdmin) {
+            users.filter { isSuperAdmin || it.roleEnum != JcbRole.SUPER_ADMIN }
+        }
+        var selectedUser by remember(sec.id) { mutableStateOf(eligibleUsers.firstOrNull()) }
+        var role by remember(sec.id) { mutableStateOf(JcbRole.SECTION_LEADER) }
+        var fonction by remember(sec.id) { mutableStateOf("Responsable ${sec.name}") }
+        val assignableRoles = remember(isSuperAdmin) {
+            JcbRole.entries.filter { isSuperAdmin || it != JcbRole.SUPER_ADMIN }
+        }
+        AlertDialog(
+            onDismissRequest = { assigningSection = null },
+            title = { Text("Affecter un membre à ${sec.name}") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (eligibleUsers.isEmpty()) {
+                        Text("Aucun membre disponible pour l'affectation.", style = MaterialTheme.typography.bodySmall)
+                    } else {
+                        Text("Membre à intégrer :", style = MaterialTheme.typography.labelMedium)
+                        Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            eligibleUsers.forEach { u ->
+                                FilterChip(
+                                    selected = selectedUser?.userId == u.userId,
+                                    onClick = { selectedUser = u },
+                                    label = { Text(u.fullName) }
+                                )
+                            }
+                        }
+                        Text("Rôle dans la section :", style = MaterialTheme.typography.labelMedium)
+                        Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            assignableRoles.forEach { r ->
+                                FilterChip(selected = role == r, onClick = { role = r }, label = { Text(r.label) })
+                            }
+                        }
+                        OutlinedTextField(fonction, { fonction = it }, label = { Text("Fonction / Responsabilité") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = selectedUser != null,
+                    onClick = {
+                        selectedUser?.let { target ->
+                            val newStatus = if (target.statusEnum == MemberStatus.PENDING) MemberStatus.ACTIVE else target.statusEnum
+                            onUpdateMember(target.userId, newStatus, role, fonction.ifBlank { null }, sec.id)
+                        }
+                        assigningSection = null
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary
+                    )
+                ) { Text("Affecter") }
+            },
+            dismissButton = { TextButton(onClick = { assigningSection = null }) { Text("Annuler") } }
         )
     }
 
@@ -870,6 +1170,216 @@ private fun BrandingAdminCard(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PresidentMessageAdminCard(
+    presidentMessage: PresidentMessage?,
+    isBusy: Boolean,
+    onSave: (title: String, message: String, signature: String?, photoDataUrl: String?, removePhoto: Boolean) -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val ext = JcbThemeTokens.extended
+
+    val defaultTitle = "« La maturité d'une jeunesse se mesure à sa capacité à s'organiser. »"
+    val defaultMessage = "Chers membres et sympathisants de la JCB, cette plateforme numérique incarne notre engagement pour une gouvernance claire, solidaire et orientée vers des actions concrètes au service de Bondoukou et de l'ensemble du Gontougo."
+    val defaultSignature = "— Le Président • JCB Bondoukou"
+
+    var title by remember(presidentMessage?.version) {
+        mutableStateOf(presidentMessage?.title?.takeIf { it.isNotBlank() } ?: defaultTitle)
+    }
+    var message by remember(presidentMessage?.version) {
+        mutableStateOf(presidentMessage?.message?.takeIf { it.isNotBlank() } ?: defaultMessage)
+    }
+    var signature by remember(presidentMessage?.version) {
+        mutableStateOf(presidentMessage?.signature?.takeIf { it.isNotBlank() } ?: defaultSignature)
+    }
+    var pendingPhotoUrl by remember(presidentMessage?.version) { mutableStateOf<String?>(null) }
+    var removePhoto by remember(presidentMessage?.version) { mutableStateOf(false) }
+    var urlInput by remember(presidentMessage?.version) {
+        mutableStateOf(
+            if (presidentMessage?.photoDataUrl?.startsWith("https://") == true) presidentMessage.photoDataUrl.orEmpty() else ""
+        )
+    }
+    var isEncoding by remember { mutableStateOf(false) }
+    var errorMsg by remember { mutableStateOf<String?>(null) }
+
+    val photoPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri: Uri? ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        isEncoding = true
+        errorMsg = null
+        scope.launch {
+            val res = LogoImageEncoder.encodeAnnouncementUriToDataUrl(context, uri)
+            isEncoding = false
+            res.onSuccess { encoded ->
+                pendingPhotoUrl = encoded
+                removePhoto = false
+            }.onFailure { err ->
+                errorMsg = err.message ?: "Photo impossible à optimiser (choisissez une image JPG ou PNG plus légère)."
+            }
+        }
+    }
+
+    val activePreviewUrl = when {
+        removePhoto -> null
+        pendingPhotoUrl != null -> pendingPhotoUrl
+        else -> presidentMessage?.photoDataUrl
+    }
+
+    Card(
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(20.dp))
+    ) {
+        Column(
+            modifier = Modifier.padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Icon(Icons.Outlined.Edit, contentDescription = null, tint = ext.accentIcon)
+                Text("Mot du Président (Accueil)", style = MaterialTheme.typography.titleMedium, color = ext.headingColor)
+            }
+            Text(
+                "Remplacez l'image par une photo officielle de vos réunions et modifiez le titre, le message ou la signature à tout moment.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            if (!activePreviewUrl.isNullOrBlank()) {
+                JcbNewsImage(
+                    imageDataUrl = activePreviewUrl,
+                    contentDescription = "Aperçu photo du Mot du Président",
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                )
+            } else {
+                JcbDrawableImage(
+                    drawableRes = com.example.R.drawable.img_jcb_community,
+                    contentDescription = "Illustration par défaut",
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(16f / 9f)
+                        .clip(RoundedCornerShape(14.dp))
+                )
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                OutlinedButton(
+                    onClick = {
+                        photoPicker.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                        )
+                    },
+                    enabled = !isBusy && !isEncoding,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("admin_president_pick_photo_button")
+                ) {
+                    Icon(Icons.Outlined.Image, contentDescription = null)
+                    Spacer(Modifier.width(6.dp))
+                    Text(if (isEncoding) "Optimisation…" else "Choisir une photo officielle")
+                }
+                if (!activePreviewUrl.isNullOrBlank()) {
+                    OutlinedButton(
+                        onClick = {
+                            pendingPhotoUrl = null
+                            removePhoto = true
+                            urlInput = ""
+                        },
+                        enabled = !isBusy,
+                        modifier = Modifier.testTag("admin_president_reset_photo_button")
+                    ) {
+                        Icon(Icons.Outlined.RestartAlt, contentDescription = "Revenir à l'image par défaut")
+                    }
+                }
+            }
+
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = urlInput,
+                    onValueChange = { urlInput = it },
+                    label = { Text("Ou coller une URL HTTPS de photo") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f)
+                )
+                TextButton(
+                    onClick = {
+                        val trimmed = urlInput.trim()
+                        if (trimmed.startsWith("https://")) {
+                            errorMsg = null
+                            pendingPhotoUrl = trimmed
+                            removePhoto = false
+                        } else {
+                            errorMsg = "L'URL doit commencer par https://"
+                        }
+                    }
+                ) {
+                    Text("Aperçu")
+                }
+            }
+
+            OutlinedTextField(
+                value = title,
+                onValueChange = { title = it },
+                label = { Text("Titre / Citation du Président *") },
+                singleLine = true,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("admin_president_title_input")
+            )
+
+            OutlinedTextField(
+                value = message,
+                onValueChange = { message = it },
+                label = { Text("Message du Président *") },
+                minLines = 4,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("admin_president_message_input")
+            )
+
+            OutlinedTextField(
+                value = signature,
+                onValueChange = { signature = it },
+                label = { Text("Signature (ex : — Le Président • JCB Bondoukou)") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            if (errorMsg != null) {
+                Text(errorMsg!!, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+            }
+
+            Button(
+                onClick = {
+                    val t = title.trim()
+                    val m = message.trim()
+                    if (t.length < 2 || m.length < 5) {
+                        errorMsg = "Saisissez un titre (2 car. min) et un message (5 car. min)."
+                        return@Button
+                    }
+                    errorMsg = null
+                    onSave(t, m, signature.trim().ifBlank { null }, pendingPhotoUrl, removePhoto)
+                },
+                enabled = !isBusy && !isEncoding,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("admin_president_save_button")
+            ) {
+                Text(if (isBusy) "Enregistrement…" else "Enregistrer le Mot du Président")
             }
         }
     }

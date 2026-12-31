@@ -20,6 +20,7 @@ import com.example.data.NewsItem
 import com.example.data.NewsStatus
 import com.example.data.NotificationItem
 import com.example.data.PaymentMethod
+import com.example.data.PresidentMessage
 import com.example.data.ProjectCategory
 import com.example.data.ProjectComment
 import com.example.data.ProjectInitiative
@@ -107,6 +108,10 @@ class JcbViewModel(
         repository.observeBranding()
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null)
 
+    val presidentMessage: StateFlow<PresidentMessage?> =
+        repository.observePresidentMessage()
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null)
+
     val sections: StateFlow<UiState<List<Section>>> =
         repository.observeSections().asUiState("sections")
 
@@ -122,6 +127,8 @@ class JcbViewModel(
             JcbRole.SUPER_ADMIN
         ))
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), false)
+
+    val canAccessConsole: StateFlow<Boolean> = canModerateNews
 
     val isCommOfficer: StateFlow<Boolean> = myProfile.map { pState ->
         val p = (pState as? UiState.Success)?.data
@@ -176,8 +183,8 @@ class JcbViewModel(
         }.asUiState("documents")
 
     val notifications: StateFlow<UiState<List<NotificationItem>>> =
-        isAdmin.flatMapLatest { admin ->
-            repository.observeNotifications(currentUserId, admin)
+        canModerateNews.flatMapLatest { canMod ->
+            repository.observeNotifications(currentUserId, canMod)
         }.asUiState("notifications")
 
     val readNotificationIds: StateFlow<Set<String>> =
@@ -191,20 +198,20 @@ class JcbViewModel(
             }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptySet())
 
-    // Admin-only reactive streams
+    // Management reactive streams (Admin & Secretary General / President)
     val allUsers: StateFlow<UiState<List<MemberProfile>>> =
-        isAdmin.flatMapLatest { admin ->
-            if (admin) repository.observeAllUsers() else flowOf(emptyList())
+        canModerateNews.flatMapLatest { canMod ->
+            if (canMod) repository.observeAllUsers() else flowOf(emptyList())
         }.asUiState("allUsers")
 
     val membershipRequests: StateFlow<UiState<List<MembershipRequest>>> =
-        isAdmin.flatMapLatest { admin ->
-            if (admin) repository.observeAllMembershipRequests() else flowOf(emptyList())
+        canModerateNews.flatMapLatest { canMod ->
+            if (canMod) repository.observeAllMembershipRequests() else flowOf(emptyList())
         }.asUiState("membershipRequests")
 
     val auditLogs: StateFlow<UiState<List<AuditLog>>> =
-        isAdmin.flatMapLatest { admin ->
-            if (admin) repository.observeAuditLogs() else flowOf(emptyList())
+        canModerateNews.flatMapLatest { canMod ->
+            if (canMod) repository.observeAuditLogs() else flowOf(emptyList())
         }.asUiState("auditLogs")
 
     fun observeProjectComments(projectId: String): Flow<List<ProjectComment>> =
@@ -271,9 +278,36 @@ class JcbViewModel(
         status: MemberStatus,
         role: JcbRole,
         fonction: String?,
+        sectionId: String? = null,
         actorName: String
-    ) = runMutation("Statut et rôle mis à jour.") {
-        repository.updateMemberStatusAndRole(targetUid, status, role, fonction, actorName)
+    ) = runMutation("Statut, rôle et section mis à jour.") {
+        repository.updateMemberStatusAndRole(targetUid, status, role, fonction, sectionId, actorName)
+    }
+
+    fun saveSection(
+        sectionId: String?,
+        name: String,
+        code: String,
+        commune: String,
+        description: String,
+        leaderName: String,
+        leaderRole: String,
+        meetingSchedule: String,
+        memberCount: Long,
+        actorName: String
+    ) = runMutation(if (sectionId.isNullOrBlank()) "Nouvelle section créée et publiée." else "Section mise à jour.") {
+        repository.saveSection(
+            sectionId = sectionId,
+            name = name,
+            code = code,
+            commune = commune,
+            description = description,
+            leaderName = leaderName,
+            leaderRole = leaderRole,
+            meetingSchedule = meetingSchedule,
+            memberCount = memberCount,
+            actorName = actorName
+        )
     }
 
     fun saveExecutiveMember(
@@ -482,6 +516,24 @@ class JcbViewModel(
                 actorName = actorName
             )
         }
+
+    fun updatePresidentMessage(
+        title: String,
+        message: String,
+        signature: String?,
+        photoDataUrl: String?,
+        removePhoto: Boolean,
+        actorName: String
+    ) = runMutation("Mot du Président mis à jour à l'accueil !") {
+        repository.updatePresidentMessage(
+            title = title,
+            message = message,
+            signature = signature,
+            photoDataUrl = photoDataUrl,
+            removePhoto = removePhoto,
+            actorName = actorName
+        )
+    }
 
     private companion object {
         const val TAG = "JcbViewModel"

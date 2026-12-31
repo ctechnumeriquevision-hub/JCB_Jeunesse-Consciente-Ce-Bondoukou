@@ -82,12 +82,17 @@ fun ProfileAndCardScreen(
     authEmail: String?,
     isEmailVerified: Boolean = true,
     isAdmin: Boolean,
+    canAccessConsole: Boolean = isAdmin,
+    hasNotificationPermission: Boolean = true,
+    notificationsPaused: Boolean = false,
     sections: List<Section>,
     notifications: List<NotificationItem>,
     readNotifIds: Set<String>,
     myProjects: List<ProjectInitiative> = emptyList(),
     availableUpdate: AppUpdateInfo? = null,
     isCheckingUpdate: Boolean = false,
+    onRequestNotificationPermission: () -> Unit = {},
+    onToggleNotificationsPaused: (Boolean) -> Unit = {},
     onResendVerificationEmail: () -> Unit = {},
     onCheckVerificationEmail: () -> Unit = {},
     onCheckForUpdate: () -> Unit = {},
@@ -184,8 +189,8 @@ fun ProfileAndCardScreen(
             )
         }
 
-        // Admin console button if authorized
-        if (isAdmin) {
+        // Admin & Secretary General console button if authorized
+        if (canAccessConsole) {
             item {
                 Card(
                     shape = RoundedCornerShape(18.dp),
@@ -210,8 +215,17 @@ fun ProfileAndCardScreen(
                         }
                         Spacer(Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("Tableau de bord Administrateur", style = MaterialTheme.typography.titleMedium, color = Color.White)
-                            Text("Validation des membres, bureau exécutif, audit & données", style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.8f))
+                            Text(
+                                if (isAdmin) "Tableau de bord Administrateur" else "Console Secrétariat Général",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = Color.White
+                            )
+                            Text(
+                                if (isAdmin) "Sections, validation des membres, bureau exécutif & audit"
+                                else "Créer des sections, affecter les rôles, valider adhésions & annonces",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color.White.copy(alpha = 0.8f)
+                            )
                         }
                     }
                 }
@@ -410,6 +424,31 @@ fun ProfileAndCardScreen(
                         }
                         if (unreadCount > 0) {
                             JcbStatusBadge("$unreadCount non lue(s)", MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.colorScheme.onSecondaryContainer)
+                        }
+                    }
+                    if (!hasNotificationPermission) {
+                        Button(
+                            onClick = onRequestNotificationPermission,
+                            shape = RoundedCornerShape(999.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Activer les notifications JCB (rappel 20 min)")
+                        }
+                    } else {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                "Rappels automatiques toutes les 20 min",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Switch(
+                                checked = !notificationsPaused,
+                                onCheckedChange = { enabled -> onToggleNotificationsPaused(!enabled) }
+                            )
                         }
                     }
                     if (notifications.isEmpty()) {

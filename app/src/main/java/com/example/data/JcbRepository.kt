@@ -170,6 +170,79 @@ class JcbRepository(
         }
     }
 
+    // --- REAL-TIME PRESIDENT MESSAGE (PHOTO + TITLE + MESSAGE + SIGNATURE) ---
+    fun observePresidentMessage(): Flow<PresidentMessage?> =
+        db.collection("public_config").document("president_message").snapshots()
+            .map { snap -> if (snap.exists()) snap.toObject(PresidentMessage::class.java, estimate) else null }
+            .catch { error ->
+                val fsErr = generateSequence(error) { it.cause }
+                    .filterIsInstance<FirebaseFirestoreException>()
+                    .firstOrNull()
+                if (fsErr == null && error is CancellationException) throw error
+                emit(null)
+            }
+
+    suspend fun updatePresidentMessage(
+        title: String,
+        message: String,
+        signature: String?,
+        photoDataUrl: String?,
+        removePhoto: Boolean,
+        actorName: String
+    ): Result<Unit> {
+        val adminUid = try { requireUserId() } catch (e: Exception) { return Result.failure(e) }
+        return try {
+            val cleanTitle = title.trim()
+            val cleanMessage = message.trim()
+            val cleanSignature = signature?.trim()?.takeIf { it.isNotBlank() }?.take(120)
+            require(cleanTitle.length in 2..160) { "Le titre doit contenir entre 2 et 160 caractères." }
+            require(cleanMessage.length in 5..4000) { "Le message doit contenir entre 5 et 4000 caractères." }
+
+            val docRef = db.collection("public_config").document("president_message")
+            val currentSnap = docRef.get().await()
+            val currentVersion = currentSnap.getLong("version") ?: 0L
+            val existingPhoto = currentSnap.getString("photoDataUrl")
+
+            val finalPhoto = when {
+                removePhoto -> null
+                !photoDataUrl.isNullOrBlank() -> photoDataUrl.trim()
+                else -> existingPhoto
+            }
+            if (finalPhoto != null) {
+                require(finalPhoto.length <= 300_000) { "La photo est trop volumineuse (max 280 Ko)." }
+                val validData = Regex("^data:image/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$").matches(finalPhoto)
+                val validHttps = finalPhoto.startsWith("https://")
+                require(validData || validHttps) { "Format de photo invalide. Utilisez une image PNG/JPG ou un lien HTTPS." }
+            }
+
+            val payload = linkedMapOf<String, Any>(
+                "title" to cleanTitle,
+                "message" to cleanMessage,
+                "version" to (currentVersion + 1L),
+                "updatedBy" to actorName.trim().take(120),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (cleanSignature != null) payload["signature"] = cleanSignature
+            if (finalPhoto != null) payload["photoDataUrl"] = finalPhoto
+
+            docRef.set(payload).await()
+            logAudit(
+                actorId = adminUid,
+                actorName = actorName,
+                action = "UPDATE_PRESIDENT_MESSAGE",
+                targetType = "public_config",
+                targetId = "president_message",
+                details = "Mot du Président mis à jour (v${currentVersion + 1}) : ${cleanTitle.take(80)}"
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "public_config/president_message")
+            Result.failure(e)
+        }
+    }
+
     // --- PROFILE & ONBOARDING ---
     fun observeMyProfile(uid: String): Flow<MemberProfile?> =
         db.collection("users").document(uid).snapshots()
@@ -369,6 +442,7 @@ class JcbRepository(
         status: MemberStatus,
         role: JcbRole,
         fonction: String?,
+        sectionId: String? = null,
         actorName: String
     ): Result<Unit> {
         val adminUid = try { requireUserId() } catch (e: Exception) { return Result.failure(e) }
@@ -379,6 +453,8 @@ class JcbRepository(
                 "updatedAt" to FieldValue.serverTimestamp()
             )
             if (!fonction.isNullOrBlank()) updates["fonction"] = fonction.trim().take(100)
+            val cleanSectionId = sectionId?.trim().orEmpty()
+            if (cleanSectionId.isNotBlank()) updates["sectionId"] = cleanSectionId.take(64)
             db.collection("users").document(targetUid).update(updates).await()
             logAudit(
                 actorId = adminUid,
@@ -386,7 +462,15 @@ class JcbRepository(
                 action = "UPDATE_MEMBER_ROLE",
                 targetType = "users",
                 targetId = targetUid,
-                details = "Rôle=${role.label}, Statut=${status.label}"
+                details = "Rôle=${role.label}, Statut=${status.label}" +
+                    if (cleanSectionId.isNotBlank()) ", Section=$cleanSectionId" else ""
+            )
+            createNotification(
+                title = "Mise à jour de votre affectation JCB",
+                message = "Votre statut est « ${status.label} » avec le rôle « ${role.label} »" +
+                    (if (!fonction.isNullOrBlank()) " (${fonction.trim()})" else "") + ".",
+                type = NotificationType.ADHESION,
+                targetUserId = targetUid
             )
             syncPublicStats()
             Result.success(Unit)
@@ -406,6 +490,95 @@ class JcbRepository(
                 .map { snap -> snap.toObjects(Section::class.java, estimate).sortedBy { it.name } }
                 .catch { error -> logIfActive(error, OperationType.LIST, "sections", uid); throw error }
         )
+    }
+
+    suspend fun saveSection(
+        sectionId: String?,
+        name: String,
+        code: String,
+        commune: String,
+        description: String,
+        leaderName: String,
+        leaderRole: String,
+        meetingSchedule: String,
+        memberCount: Long,
+        actorName: String
+    ): Result<Unit> {
+        val actorUid = try { requireUserId() } catch (e: Exception) { return Result.failure(e) }
+        return try {
+            val cleanName = name.trim().take(100)
+            val cleanCode = code.trim().uppercase().take(20)
+            val cleanCommune = commune.trim().take(80)
+            require(cleanName.length >= 2) { "Nom de section invalide (2 caractères min.)." }
+            require(cleanCode.length >= 2) { "Code de section invalide (2 caractères min.)." }
+            require(cleanCommune.length >= 2) { "Commune invalide (2 caractères min.)." }
+
+            val col = db.collection("sections")
+            val isCreate = sectionId.isNullOrBlank()
+            val ref = if (isCreate) {
+                val slug = cleanCode.lowercase().replace(Regex("[^a-z0-9_\\-]"), "_")
+                    .trim('_')
+                    .ifBlank { "sec_${System.currentTimeMillis()}" }
+                val candidateId = if (slug.startsWith("sec_")) slug else "sec_$slug"
+                val existingDoc = col.document(candidateId).get().await()
+                if (!existingDoc.exists()) col.document(candidateId) else col.document()
+            } else {
+                col.document(sectionId!!)
+            }
+
+            if (isCreate) {
+                ref.set(
+                    mapOf(
+                        "name" to cleanName,
+                        "code" to cleanCode,
+                        "commune" to cleanCommune,
+                        "description" to description.trim().take(500),
+                        "leaderName" to leaderName.trim().take(120),
+                        "leaderRole" to leaderRole.trim().ifBlank { "Responsable de section" }.take(80),
+                        "memberCount" to memberCount.coerceAtLeast(0L),
+                        "meetingSchedule" to meetingSchedule.trim().ifBlank { "À définir" }.take(160),
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+                createNotification(
+                    title = "Nouvelle section : $cleanName",
+                    message = "Section $cleanCode ouverte sur $cleanCommune (${meetingSchedule.trim().ifBlank { "programme à venir" }}).",
+                    type = NotificationType.ADHESION,
+                    targetUserId = "ALL"
+                )
+            } else {
+                ref.update(
+                    mapOf(
+                        "name" to cleanName,
+                        "code" to cleanCode,
+                        "commune" to cleanCommune,
+                        "description" to description.trim().take(500),
+                        "leaderName" to leaderName.trim().take(120),
+                        "leaderRole" to leaderRole.trim().ifBlank { "Responsable de section" }.take(80),
+                        "memberCount" to memberCount.coerceAtLeast(0L),
+                        "meetingSchedule" to meetingSchedule.trim().ifBlank { "À définir" }.take(160),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+
+            logAudit(
+                actorId = actorUid,
+                actorName = actorName,
+                action = if (isCreate) "CREATE_SECTION" else "UPDATE_SECTION",
+                targetType = "sections",
+                targetId = ref.id,
+                details = "$cleanName ($cleanCode • $cleanCommune)"
+            )
+            syncPublicStats()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "sections")
+            Result.failure(e)
+        }
     }
 
     fun observeExecutiveBoard(): Flow<List<ExecutiveMember>> = flow {
