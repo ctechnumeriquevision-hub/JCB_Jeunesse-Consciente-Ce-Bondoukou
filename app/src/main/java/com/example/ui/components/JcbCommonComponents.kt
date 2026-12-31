@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
@@ -31,6 +32,7 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.DoneAll
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Verified
@@ -1018,7 +1020,67 @@ fun JcbAnnouncementSlideBar(
 }
 
 @Composable
-fun JcbNotificationsSpotlightCard(
+fun JcbNotificationBellButton(
+    unreadCount: Int,
+    hasSystemPermission: Boolean,
+    tint: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val showNeedsPermissionDot = unreadCount <= 0 && !hasSystemPermission
+    IconButton(
+        onClick = onClick,
+        modifier = modifier.testTag("home_notifications_button")
+    ) {
+        Box(modifier = Modifier.size(30.dp), contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = if (unreadCount > 0 || !hasSystemPermission) {
+                    Icons.Outlined.NotificationsActive
+                } else {
+                    Icons.Outlined.Notifications
+                },
+                contentDescription = if (unreadCount > 0) {
+                    "Notifications ($unreadCount non lues)"
+                } else if (!hasSystemPermission) {
+                    "Activer les notifications JCB"
+                } else {
+                    "Notifications JCB"
+                },
+                tint = tint,
+                modifier = Modifier.size(24.dp)
+            )
+            if (unreadCount > 0) {
+                Surface(
+                    shape = CircleShape,
+                    color = JcbGold,
+                    contentColor = JcbForestDark,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .border(1.dp, JcbForestDark, CircleShape)
+                ) {
+                    Text(
+                        text = if (unreadCount > 9) "9+" else "$unreadCount",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.ExtraBold,
+                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                    )
+                }
+            } else if (showNeedsPermissionDot) {
+                Box(
+                    modifier = Modifier
+                        .size(9.dp)
+                        .align(Alignment.TopEnd)
+                        .clip(CircleShape)
+                        .background(JcbGold)
+                        .border(1.dp, JcbForestDark, CircleShape)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun JcbNotificationsDialog(
     unseenNews: List<NewsItem>,
     memberNotifications: List<NotificationItem>,
     readNotifIds: Set<String>,
@@ -1030,7 +1092,7 @@ fun JcbNotificationsSpotlightCard(
     onMarkNewsSeen: (String) -> Unit,
     onMarkAllSeen: () -> Unit,
     onMarkNotificationRead: (String) -> Unit,
-    modifier: Modifier = Modifier
+    onDismiss: () -> Unit
 ) {
     val ext = JcbThemeTokens.extended
     val unreadMemberNotifs = remember(memberNotifications, readNotifIds) {
@@ -1038,316 +1100,309 @@ fun JcbNotificationsSpotlightCard(
     }
     val totalPending = unseenNews.size + unreadMemberNotifs.size
 
-    val pulseTransition = rememberInfiniteTransition(label = "notif_pulse")
-    val dotScale by pulseTransition.animateFloat(
-        initialValue = 0.85f,
-        targetValue = 1.25f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(850),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "notif_dot_scale"
-    )
-
-    Card(
-        shape = RoundedCornerShape(22.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-        modifier = modifier
-            .fillMaxWidth()
-            .border(
-                width = 1.2.dp,
-                color = if (totalPending > 0) JcbGold.copy(alpha = 0.85f) else MaterialTheme.colorScheme.outlineVariant,
-                shape = RoundedCornerShape(22.dp)
-            )
-            .animateContentSize()
-            .testTag("home_notifications_spotlight")
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            // Branded JCB header strip with logo + JCB label + 20-min reminder pill
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(
-                        Brush.horizontalGradient(
-                            colors = listOf(JcbForestDark, JcbEmerald)
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = MaterialTheme.colorScheme.surface,
+            tonalElevation = 8.dp,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 28.dp)
+                .widthIn(max = 520.dp)
+                .border(1.2.dp, JcbGold.copy(alpha = 0.65f), RoundedCornerShape(24.dp))
+                .testTag("notifications_dialog")
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(
+                            Brush.horizontalGradient(
+                                colors = listOf(JcbForestDark, JcbEmerald)
+                            )
                         )
-                    )
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box {
+                        .padding(start = 16.dp, end = 6.dp, top = 12.dp, bottom = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Surface(
                         shape = CircleShape,
                         color = Color.White,
-                        modifier = Modifier.size(44.dp)
+                        modifier = Modifier.size(38.dp)
                     ) {
                         JcbAnimatedLogo(
                             contentDescription = "Logo JCB",
                             contentScale = ContentScale.Crop,
-                            modifier = Modifier.padding(3.dp)
+                            modifier = Modifier.padding(2.dp)
                         )
                     }
-                    if (totalPending > 0) {
-                        Box(
-                            modifier = Modifier
-                                .size(12.dp)
-                                .graphicsLayer {
-                                    scaleX = dotScale
-                                    scaleY = dotScale
+                    Spacer(Modifier.width(10.dp))
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                text = "Notifications JCB",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (totalPending > 0) {
+                                Surface(
+                                    color = JcbGold,
+                                    contentColor = JcbForestDark,
+                                    shape = RoundedCornerShape(999.dp)
+                                ) {
+                                    Text(
+                                        text = "$totalPending",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                    )
                                 }
-                                .clip(CircleShape)
-                                .background(JcbGold)
-                                .border(1.5.dp, JcbForestDark, CircleShape)
-                                .align(Alignment.TopEnd)
-                        )
-                    }
-                }
-                Spacer(Modifier.width(12.dp))
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(
-                            text = "JCB",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = JcbGold
-                        )
-                        Text(
-                            text = "• Notifications",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = Color.White
-                        )
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                        Icon(
-                            imageVector = Icons.Outlined.Schedule,
-                            contentDescription = null,
-                            tint = JcbGold,
-                            modifier = Modifier.size(13.dp)
-                        )
-                        Text(
-                            text = if (notificationsPaused) {
-                                "Rappels en pause"
-                            } else if (unseenNews.isNotEmpty()) {
-                                "Rappel auto toutes les 20 min (${unseenNews.size} non vue${if (unseenNews.size > 1) "s" else ""})"
-                            } else {
-                                "Rappel auto 20 min actif • Tout est à jour"
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = Color.White.copy(alpha = 0.88f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-                if (totalPending > 0) {
-                    Surface(
-                        color = JcbGold,
-                        contentColor = JcbForestDark,
-                        shape = RoundedCornerShape(999.dp)
-                    ) {
-                        Text(
-                            text = "$totalPending",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                        )
-                    }
-                }
-            }
-
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                if (!hasSystemPermission) {
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = MaterialTheme.colorScheme.secondaryContainer,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
+                            }
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             Icon(
-                                Icons.Outlined.NotificationsActive,
+                                imageVector = Icons.Outlined.Schedule,
                                 contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSecondaryContainer
+                                tint = JcbGold,
+                                modifier = Modifier.size(13.dp)
                             )
                             Text(
-                                text = "Activez les alertes pour recevoir le logo JCB et le rappel toutes les 20 min.",
+                                text = when {
+                                    !hasSystemPermission -> "Alertes désactivées"
+                                    notificationsPaused -> "Rappels en pause"
+                                    else -> "Rappel auto toutes les 20 min"
+                                },
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                modifier = Modifier.weight(1f)
+                                color = Color.White.copy(alpha = 0.88f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
-                            Button(
-                                onClick = onRequestPermission,
-                                shape = RoundedCornerShape(999.dp),
-                                modifier = Modifier.heightIn(min = 48.dp).testTag("enable_notifications_button")
-                            ) {
-                                Text("Activer")
-                            }
                         }
                     }
-                }
-
-                if (totalPending == 0) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
-                            .padding(12.dp)
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.testTag("notifications_dialog_close")
                     ) {
                         Icon(
-                            Icons.Outlined.CheckCircle,
-                            contentDescription = null,
-                            tint = ext.accentIcon
+                            imageVector = Icons.Outlined.Close,
+                            contentDescription = "Fermer les notifications",
+                            tint = Color.White
                         )
-                        Text(
-                            text = "Vous avez consulté toutes les annonces et notifications JCB.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                } else {
-                    unseenNews.take(3).forEach { news ->
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f), RoundedCornerShape(14.dp))
-                                .clickable { onOpenNews(news) }
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Surface(
-                                    shape = CircleShape,
-                                    color = Color.White,
-                                    modifier = Modifier.size(34.dp)
-                                ) {
-                                    JcbAnimatedLogo(
-                                        contentDescription = "JCB",
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier.padding(2.dp)
-                                    )
-                                }
-                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                        Text(
-                                            text = "JCB • ${news.categoryEnum.label}",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = FontWeight.Bold,
-                                            color = ext.accentIcon
-                                        )
-                                        JcbStatusBadge(
-                                            label = "Non lu • 20m",
-                                            containerColor = JcbGold.copy(alpha = 0.25f),
-                                            contentColor = JcbForestDark
-                                        )
-                                    }
-                                    Text(
-                                        text = news.title,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        color = ext.headingColor,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = news.summary.ifBlank { news.content },
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                                TextButton(
-                                    onClick = { onMarkNewsSeen(news.id) },
-                                    modifier = Modifier.heightIn(min = 48.dp)
-                                ) {
-                                    Text("Vu", style = MaterialTheme.typography.labelMedium)
-                                }
-                            }
-                        }
-                    }
-
-                    unreadMemberNotifs.take(2).forEach { notif ->
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { onMarkNotificationRead(notif.id) }
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Surface(
-                                    shape = CircleShape,
-                                    color = Color.White,
-                                    modifier = Modifier.size(34.dp)
-                                ) {
-                                    JcbAnimatedLogo(
-                                        contentDescription = "JCB",
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier.padding(2.dp)
-                                    )
-                                }
-                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    Text(
-                                        text = "JCB • ${notif.title}",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = notif.message,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f),
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
-                        }
                     }
                 }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 460.dp)
+                        .verticalScroll(rememberScrollState())
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    TextButton(
-                        onClick = { onTogglePaused(!notificationsPaused) },
-                        modifier = Modifier.heightIn(min = 48.dp)
-                    ) {
-                        Text(
-                            text = if (notificationsPaused) "Réactiver rappels (20 min)" else "Mettre en pause",
-                            style = MaterialTheme.typography.labelMedium
-                        )
-                    }
-                    if (unseenNews.isNotEmpty()) {
-                        OutlinedButton(
-                            onClick = onMarkAllSeen,
-                            shape = RoundedCornerShape(999.dp),
-                            modifier = Modifier.heightIn(min = 48.dp).testTag("mark_all_news_seen_button")
+                    if (!hasSystemPermission) {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            Icon(Icons.Outlined.DoneAll, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Tout marquer vu", style = MaterialTheme.typography.labelMedium)
+                            Row(
+                                modifier = Modifier.padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(
+                                    Icons.Outlined.NotificationsActive,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSecondaryContainer
+                                )
+                                Text(
+                                    text = "Activez les alertes pour recevoir le logo JCB et le rappel toutes les 20 min.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Button(
+                                    onClick = onRequestPermission,
+                                    shape = RoundedCornerShape(999.dp),
+                                    modifier = Modifier.heightIn(min = 48.dp).testTag("enable_notifications_button")
+                                ) {
+                                    Text("Activer")
+                                }
+                            }
+                        }
+                    }
+
+                    if (totalPending == 0) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
+                                .padding(14.dp)
+                        ) {
+                            Icon(
+                                Icons.Outlined.CheckCircle,
+                                contentDescription = null,
+                                tint = ext.accentIcon
+                            )
+                            Text(
+                                text = "Tout est à jour : vous avez consulté toutes les annonces et notifications JCB.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    } else {
+                        unseenNews.forEach { news ->
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f), RoundedCornerShape(14.dp))
+                                    .clickable {
+                                        onDismiss()
+                                        onOpenNews(news)
+                                    }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = Color.White,
+                                        modifier = Modifier.size(34.dp)
+                                    ) {
+                                        JcbAnimatedLogo(
+                                            contentDescription = "JCB",
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.padding(2.dp)
+                                        )
+                                    }
+                                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                            Text(
+                                                text = "JCB • ${news.categoryEnum.label}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = ext.accentIcon
+                                            )
+                                            JcbStatusBadge(
+                                                label = "Non lu",
+                                                containerColor = JcbGold.copy(alpha = 0.25f),
+                                                contentColor = JcbForestDark
+                                            )
+                                        }
+                                        Text(
+                                            text = news.title,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = ext.headingColor,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = news.summary.ifBlank { news.content },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    TextButton(
+                                        onClick = { onMarkNewsSeen(news.id) },
+                                        modifier = Modifier.heightIn(min = 48.dp)
+                                    ) {
+                                        Text("Vu", style = MaterialTheme.typography.labelMedium)
+                                    }
+                                }
+                            }
+                        }
+
+                        unreadMemberNotifs.forEach { notif ->
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onMarkNotificationRead(notif.id) }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = Color.White,
+                                        modifier = Modifier.size(34.dp)
+                                    ) {
+                                        JcbAnimatedLogo(
+                                            contentDescription = "JCB",
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.padding(2.dp)
+                                        )
+                                    }
+                                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text(
+                                            text = "JCB • ${notif.title}",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = notif.message,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f),
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    TextButton(
+                                        onClick = { onMarkNotificationRead(notif.id) },
+                                        modifier = Modifier.heightIn(min = 48.dp)
+                                    ) {
+                                        Text("Lu", style = MaterialTheme.typography.labelMedium)
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        TextButton(
+                            onClick = { onTogglePaused(!notificationsPaused) },
+                            modifier = Modifier.heightIn(min = 48.dp)
+                        ) {
+                            Text(
+                                text = if (notificationsPaused) "Réactiver (20 min)" else "Mettre en pause",
+                                style = MaterialTheme.typography.labelMedium
+                            )
+                        }
+                        if (unseenNews.isNotEmpty()) {
+                            OutlinedButton(
+                                onClick = onMarkAllSeen,
+                                shape = RoundedCornerShape(999.dp),
+                                modifier = Modifier.heightIn(min = 48.dp).testTag("mark_all_news_seen_button")
+                            ) {
+                                Icon(Icons.Outlined.DoneAll, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Tout marquer vu", style = MaterialTheme.typography.labelMedium)
+                            }
                         }
                     }
                 }
@@ -1355,4 +1410,5 @@ fun JcbNotificationsSpotlightCard(
         }
     }
 }
+
 

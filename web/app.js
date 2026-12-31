@@ -992,6 +992,11 @@ document.getElementById("headerAuthBtn").addEventListener("click", async () => {
   }
 });
 
+const notifBellBtnEl = document.getElementById("notifBellBtn");
+if (notifBellBtnEl) {
+  notifBellBtnEl.addEventListener("click", () => openNotificationsModal());
+}
+
 async function openAdminConsole() {
   if (!state.user) {
     showToast("Connectez-vous avec votre compte autorisé.");
@@ -1458,67 +1463,221 @@ function renderPresidentMessageCard() {
   `;
 }
 
-function renderNotificationsSpotlightCard() {
+function getUnreadMemberNotifications() {
+  if (!state.user) return [];
+  return state.notifications.filter(
+    (n) => (n.targetUserId === "ALL" || n.targetUserId === state.user?.uid) && !state.readNotifIds.has(n.id)
+  );
+}
+
+function syncNotifBell() {
+  const badge = document.getElementById("notifBellBadge");
+  const dot = document.getElementById("notifBellDot");
+  const btn = document.getElementById("notifBellBtn");
+  const unseenCount = getUnseenPublishedNews().length + getUnreadMemberNotifications().length;
+  const perm = (typeof window !== "undefined" && "Notification" in window) ? Notification.permission : "unsupported";
+  if (badge) {
+    if (unseenCount > 0) {
+      badge.textContent = unseenCount > 9 ? "9+" : String(unseenCount);
+      badge.classList.remove("hidden");
+    } else {
+      badge.classList.add("hidden");
+    }
+  }
+  if (dot) {
+    if (unseenCount === 0 && perm !== "unsupported" && perm !== "granted") {
+      dot.classList.remove("hidden");
+    } else {
+      dot.classList.add("hidden");
+    }
+  }
+  if (btn) {
+    btn.setAttribute(
+      "aria-label",
+      unseenCount > 0
+        ? `Notifications JCB (${unseenCount} non lues)`
+        : perm !== "granted" && perm !== "unsupported"
+          ? "Activer les notifications JCB"
+          : "Notifications JCB"
+    );
+  }
+}
+
+async function markWebNotificationRead(notifId) {
+  if (!notifId || !state.user) return;
+  try {
+    state.readNotifIds.add(notifId);
+    await setDoc(doc(db, "users", state.user.uid, "read_notifications", notifId), {
+      notifId,
+      readAt: serverTimestamp(),
+    });
+    render();
+  } catch (err) {
+    console.warn("markWebNotificationRead error:", err);
+  }
+}
+
+function ensureNotificationsModal() {
+  let modal = document.getElementById("jcbNotificationsModal");
+  if (modal) return modal;
+  modal = document.createElement("div");
+  modal.id = "jcbNotificationsModal";
+  modal.className = "notif-modal hidden";
+  modal.innerHTML = `
+    <div class="notif-modal-dialog" role="dialog" aria-modal="true" aria-label="Notifications JCB">
+      <div class="notif-modal-head">
+        <div class="notif-brand-cluster">
+          <div class="notif-jcb-logo" id="notifModalLogo" style="width:38px;height:38px;"></div>
+          <div style="min-width:0;">
+            <div style="display:flex;align-items:center;gap:6px;">
+              <h3>Notifications JCB</h3>
+              <span class="badge gold hidden" id="notifModalCount"></span>
+            </div>
+            <div class="notif-modal-sub" id="notifModalSub"></div>
+          </div>
+        </div>
+        <button type="button" class="notif-modal-close" id="notifModalClose" aria-label="Fermer les notifications">✕</button>
+      </div>
+      <div class="notif-modal-body" id="notifModalBody"></div>
+      <div class="notif-modal-foot" id="notifModalFoot"></div>
+    </div>
+  `;
+  document.body.appendChild(modal);
+  const close = () => {
+    modal.classList.remove("open");
+    setTimeout(() => modal.classList.add("hidden"), 200);
+  };
+  modal.querySelector("#notifModalClose").addEventListener("click", close);
+  modal.addEventListener("click", (e) => {
+    if (e.target === modal) close();
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && !modal.classList.contains("hidden")) close();
+  });
+  return modal;
+}
+
+function populateNotificationsModal(modal) {
   const unseenNews = getUnseenPublishedNews();
-  const memberNotifs = state.user
-    ? state.notifications.filter((n) => (n.targetUserId === "ALL" || n.targetUserId === state.user?.uid) && !state.readNotifIds.has(n.id))
-    : [];
+  const memberNotifs = getUnreadMemberNotifications();
   const totalUnread = unseenNews.length + memberNotifs.length;
   const perm = (typeof window !== "undefined" && "Notification" in window) ? Notification.permission : "unsupported";
 
-  return `
-    <section class="card notif-spotlight-card stack" id="notificationsSpotlightCard">
-      <div class="notif-spotlight-head">
-        <div class="notif-brand-cluster">
-          <div class="notif-jcb-logo" id="notifSpotlightLogo"></div>
-          <div style="min-width:0;">
-            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-              <span class="notif-jcb-pill"><span class="notif-dot-pulse"></span> JCB</span>
-              <span class="notif-reminder-pill">⏱️ ${state.notifPaused ? "Rappels en pause" : "Rappel auto 20 min"}</span>
-              ${totalUnread > 0 ? `<span class="badge gold">${totalUnread} non lue${totalUnread > 1 ? "s" : ""}</span>` : ""}
-            </div>
-            <h3 style="margin-top:4px;">Notifications &amp; Rappels JCB</h3>
-          </div>
-        </div>
-        <div class="notif-actions-bar">
-          ${perm !== "unsupported" && perm !== "granted"
-            ? `<button type="button" class="btn btn-primary" id="enableWebNotifBtn">🔔 Activer alertes</button>`
-            : perm === "granted"
-              ? `<button type="button" class="btn btn-outline" id="toggleNotifPauseBtn">${state.notifPaused ? "▶️ Reprendre (20 min)" : "⏸️ Pause"}</button>`
-              : ""}
-          ${unseenNews.length > 0
-            ? `<button type="button" class="btn btn-outline" id="markAllNewsSeenBtn">✓ Tout marquer vu</button>`
-            : ""}
-        </div>
-      </div>
+  renderLogoInto(modal.querySelector("#notifModalLogo"), null, false);
+  const countBadge = modal.querySelector("#notifModalCount");
+  if (totalUnread > 0) {
+    countBadge.textContent = String(totalUnread);
+    countBadge.classList.remove("hidden");
+  } else {
+    countBadge.classList.add("hidden");
+  }
+  modal.querySelector("#notifModalSub").textContent =
+    perm !== "granted" && perm !== "unsupported"
+      ? "Alertes désactivées"
+      : state.notifPaused
+        ? "Rappels en pause"
+        : "Rappel auto toutes les 20 min";
 
-      ${totalUnread === 0
-        ? `<div class="notif-item-row">
-            <div class="notif-item-main">
-              <div class="notif-item-title">Toutes les annonces sont à jour ✓</div>
-              <div class="notif-item-body">Dès qu'une nouvelle annonce officielle est publiée, JCB vous notifie avec rappel toutes les 20 minutes jusqu'à lecture.</div>
-            </div>
-          </div>`
-        : `<div class="notif-list">
-            ${unseenNews.slice(0, 4).map((n) => `
-              <div class="notif-item-row unread clickable" role="button" tabindex="0" data-news-open="${esc(n.id)}">
-                <div class="notif-item-main">
-                  <div class="notif-item-title">JCB • ${esc(n.title)}</div>
-                  <div class="notif-item-body">${esc(n.summary || n.content || "Nouvelle annonce officielle — appuyez pour lire et marquer vu.")}</div>
-                </div>
-                <span class="badge gold">Non vue</span>
-              </div>`).join("")}
-            ${memberNotifs.slice(0, 2).map((n) => `
-              <div class="notif-item-row unread">
-                <div class="notif-item-main">
-                  <div class="notif-item-title">JCB • ${esc(n.title || "Notification")}</div>
-                  <div class="notif-item-body">${esc(n.message || "")}</div>
-                </div>
-                <span class="badge">${esc(n.type || "INFO")}</span>
-              </div>`).join("")}
-          </div>`}
-    </section>
+  const body = modal.querySelector("#notifModalBody");
+  body.innerHTML = `
+    ${perm !== "unsupported" && perm !== "granted"
+      ? `<div class="notif-perm-prompt">
+          <span>Activez les alertes pour recevoir le logo JCB et le rappel toutes les 20 min.</span>
+          <button type="button" class="btn btn-primary" id="modalEnableWebNotifBtn">🔔 Activer</button>
+        </div>`
+      : ""}
+    ${totalUnread === 0
+      ? `<div class="notif-item-row">
+          <div class="notif-item-main">
+            <div class="notif-item-title">Toutes les annonces sont à jour ✓</div>
+            <div class="notif-item-body">Dès qu'une nouvelle annonce officielle est publiée, JCB vous alerte automatiquement via vos notifications.</div>
+          </div>
+        </div>`
+      : `<div class="notif-list">
+          ${unseenNews.map((n) => `
+            <div class="notif-item-row unread clickable" role="button" tabindex="0" data-modal-news-open="${esc(n.id)}">
+              <div class="notif-item-main">
+                <div class="notif-item-title">JCB • ${esc(n.title)}</div>
+                <div class="notif-item-body">${esc(n.summary || n.content || "Nouvelle annonce officielle — appuyez pour lire et marquer vu.")}</div>
+              </div>
+              <button type="button" class="btn btn-outline" style="min-height:36px;padding:4px 10px;font-size:0.78rem;" data-modal-news-seen="${esc(n.id)}">Vu</button>
+            </div>`).join("")}
+          ${memberNotifs.map((n) => `
+            <div class="notif-item-row unread clickable" role="button" tabindex="0" data-modal-notif-read="${esc(n.id)}">
+              <div class="notif-item-main">
+                <div class="notif-item-title">JCB • ${esc(n.title || "Notification")}</div>
+                <div class="notif-item-body">${esc(n.message || "")}</div>
+              </div>
+              <button type="button" class="btn btn-outline" style="min-height:36px;padding:4px 10px;font-size:0.78rem;" data-modal-notif-read="${esc(n.id)}">Lu</button>
+            </div>`).join("")}
+        </div>`}
   `;
+
+  const foot = modal.querySelector("#notifModalFoot");
+  foot.innerHTML = `
+    <div>
+      ${perm === "granted"
+        ? `<button type="button" class="btn btn-outline" id="modalToggleNotifPauseBtn" style="min-height:38px;padding:6px 12px;font-size:0.82rem;">${state.notifPaused ? "▶️ Reprendre (20 min)" : "⏸️ Mettre en pause"}</button>`
+        : `<span class="muted" style="font-size:0.8rem;">Les alertes s'affichent dans cette cloche.</span>`}
+    </div>
+    ${unseenNews.length > 0
+      ? `<button type="button" class="btn btn-primary" id="modalMarkAllNewsSeenBtn" style="min-height:38px;padding:6px 14px;font-size:0.82rem;">✓ Tout marquer vu</button>`
+      : ""}
+  `;
+
+  const close = () => {
+    modal.classList.remove("open");
+    setTimeout(() => modal.classList.add("hidden"), 200);
+  };
+  const enableBtn = body.querySelector("#modalEnableWebNotifBtn");
+  if (enableBtn) enableBtn.addEventListener("click", () => requestWebNotificationPermission());
+  const pauseBtn = foot.querySelector("#modalToggleNotifPauseBtn");
+  if (pauseBtn) {
+    pauseBtn.addEventListener("click", () => {
+      state.notifPaused = !state.notifPaused;
+      localStorage.setItem("jcb_notif_paused", state.notifPaused ? "1" : "0");
+      showToast(state.notifPaused ? "Rappels 20 min mis en pause." : "Rappels automatiques 20 min réactivés !");
+      if (!state.notifPaused) dispatchUnseenNewsReminders(true);
+      render();
+    });
+  }
+  const markAllBtn = foot.querySelector("#modalMarkAllNewsSeenBtn");
+  if (markAllBtn) markAllBtn.addEventListener("click", () => markAllNewsSeen());
+
+  body.querySelectorAll("[data-modal-news-seen]").forEach((btn) => {
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      markNewsSeen(btn.dataset.modalNewsSeen);
+      render();
+    });
+  });
+  body.querySelectorAll("[data-modal-news-open]").forEach((row) => {
+    row.addEventListener("click", () => {
+      const item = state.news.find((x) => x.id === row.dataset.modalNewsOpen);
+      close();
+      if (item) openNewsDetailModal(item);
+    });
+  });
+  body.querySelectorAll("[data-modal-notif-read]").forEach((el) => {
+    el.addEventListener("click", (e) => {
+      e.stopPropagation();
+      markWebNotificationRead(el.dataset.modalNotifRead);
+    });
+  });
+}
+
+function openNotificationsModal() {
+  const modal = ensureNotificationsModal();
+  populateNotificationsModal(modal);
+  modal.classList.remove("hidden");
+  requestAnimationFrame(() => modal.classList.add("open"));
+}
+
+function refreshNotificationsModalIfOpen() {
+  const modal = document.getElementById("jcbNotificationsModal");
+  if (modal && !modal.classList.contains("hidden")) {
+    populateNotificationsModal(modal);
+  }
 }
 
 function renderHome() {
@@ -1581,10 +1740,7 @@ function renderHome() {
       </div>
     </section>
 
-    <!-- Position 2 : Notifications JCB & Rappels 20 min au premier scroll -->
-    ${renderNotificationsSpotlightCard()}
-
-    <!-- Position 3 : Annonces officielles -->
+    <!-- Position 2 : Annonces officielles (notifications déplacées dans la cloche d'en-tête) -->
     <section class="stack">
       <div class="row-between">
         <div>
@@ -2595,8 +2751,9 @@ function render() {
   // Render live animated logos inside active containers
   renderLogoInto(document.getElementById("authLogoPreview"), null, false);
   renderLogoInto(document.getElementById("cardLogoPreview"), null, false);
-  renderLogoInto(document.getElementById("notifSpotlightLogo"), null, false);
   renderLogoInto(document.getElementById("adminLogoPreview"), state.pendingLogoDataUrl ?? state.branding?.logoDataUrl, Boolean(state.pendingLogoDataUrl));
+  syncNotifBell();
+  refreshNotificationsModalIfOpen();
 
   // Wire view listeners
   main.querySelectorAll("[data-go]").forEach((el) => {
@@ -2653,11 +2810,11 @@ function render() {
   });
 
   // Notifications & Profile Console buttons
-  ["enableWebNotifBtn", "profileEnableNotifBtn"].forEach((id) => {
+  ["profileEnableNotifBtn"].forEach((id) => {
     const b = document.getElementById(id);
     if (b) b.addEventListener("click", () => requestWebNotificationPermission());
   });
-  ["toggleNotifPauseBtn", "profileToggleNotifBtn"].forEach((id) => {
+  ["profileToggleNotifBtn"].forEach((id) => {
     const b = document.getElementById(id);
     if (b) {
       b.addEventListener("click", () => {
@@ -2669,10 +2826,6 @@ function render() {
       });
     }
   });
-  const markAllSeenBtn = document.getElementById("markAllNewsSeenBtn");
-  if (markAllSeenBtn) {
-    markAllSeenBtn.addEventListener("click", () => markAllNewsSeen());
-  }
   const openConsoleBtn = document.getElementById("openConsoleBtn");
   if (openConsoleBtn) {
     openConsoleBtn.addEventListener("click", () => openAdminConsole());

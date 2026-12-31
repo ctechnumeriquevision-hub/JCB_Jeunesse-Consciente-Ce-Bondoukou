@@ -19,7 +19,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Playfair+Display:wght@600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./web/styles.css?v=20261231b" />
+  <link rel="stylesheet" href="./web/styles.css?v=20261231c" />
 </head>
 <body data-assets="./web/assets">
   <div class="top-chrome" id="topChrome">
@@ -56,6 +56,11 @@
       </nav>
 
       <div class="header-actions">
+        <button type="button" class="btn btn-ghost-light notif-bell-btn" id="notifBellBtn" aria-label="Notifications JCB" title="Notifications &amp; rappels JCB">
+          <span class="notif-bell-icon" aria-hidden="true">🔔</span>
+          <span class="notif-bell-badge hidden" id="notifBellBadge"></span>
+          <span class="notif-bell-dot hidden" id="notifBellDot"></span>
+        </button>
         <button class="btn btn-ghost-light" id="themeToggleBtn" aria-label="Basculer mode jour / nuit" title="Mode jour / nuit">🌙</button>
         <button class="btn btn-gold" id="headerAuthBtn">Connexion</button>
       </div>
@@ -117,6 +122,6 @@
 
   <div class="toast hidden" id="toast" role="status" aria-live="polite"></div>
 
-  <script type="module" src="./web/app.js?v=20261231b"></script>
+  <script type="module" src="./web/app.js?v=20261231c"></script>
 </body>
 </html>

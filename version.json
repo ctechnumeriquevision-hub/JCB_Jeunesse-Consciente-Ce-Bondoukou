@@ -1,8 +1,8 @@
 {
-  "versionCode": 2,
-  "versionName": "1.1.0",
-  "releaseDate": "2026-12-29",
-  "releaseNotes": "Système de mise à jour APK automatique lié à GitHub Releases, barre d'annonces défilante fixe tout en haut (Web & Android), favicon officiel JCB, pied de page web, mode PWA et requêtes de projet confidentielles réservées au Bureau Exécutif.",
+  "versionCode": 3,
+  "versionName": "1.2.0",
+  "releaseDate": "2026-12-31",
+  "releaseNotes": "Accueil allégé sur Web et Android : la grande bannière d'alertes a été supprimée et déplacée dans une icône de cloche compacte dans l'en-tête avec compteur de notifications, activation des alertes et lecture rapide.",
   "apkUrl": "https://github.com/ctechnumeriquevision-hub/JCB_Jeunesse-Consciente-Ce-Bondoukou/releases/latest/download/JCB-Bondoukou.apk",
   "releasesUrl": "https://github.com/ctechnumeriquevision-hub/JCB_Jeunesse-Consciente-Ce-Bondoukou/releases/latest",
   "mandatory": false

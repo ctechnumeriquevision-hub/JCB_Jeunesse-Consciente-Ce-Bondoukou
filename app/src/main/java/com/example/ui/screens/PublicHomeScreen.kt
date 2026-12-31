@@ -105,7 +105,8 @@ import com.example.ui.components.JcbAnimatedLogo
 import com.example.ui.components.JcbAnnouncementCardImage
 import com.example.ui.components.JcbDrawableImage
 import com.example.ui.components.JcbNewsDetailDialog
-import com.example.ui.components.JcbNotificationsSpotlightCard
+import com.example.ui.components.JcbNotificationBellButton
+import com.example.ui.components.JcbNotificationsDialog
 import com.example.ui.components.JcbSectionHeader
 import com.example.ui.components.JcbStatusBadge
 import com.example.ui.theme.JcbEmerald
@@ -148,6 +149,7 @@ fun PublicHomeScreen(
     modifier: Modifier = Modifier
 ) {
     var selectedNewsForModal by remember { mutableStateOf<NewsItem?>(null) }
+    var showNotificationsDialog by remember { mutableStateOf(false) }
     val publishedNews = newsItems.filter { it.statusEnum == NewsStatus.PUBLISHED }
     val unseenPublishedNews = remember(publishedNews, seenNewsIds) {
         publishedNews.filter { it.id.isNotBlank() && it.id !in seenNewsIds }
@@ -241,49 +243,27 @@ fun PublicHomeScreen(
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
-                        OutlinedButton(
-                            onClick = onOpenAbout,
-                            shape = RoundedCornerShape(999.dp),
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
-                            border = BorderStroke(1.dp, JcbGold.copy(alpha = 0.65f)),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("header_about_button")
-                        ) {
-                            Icon(
-                                Icons.Outlined.Info,
-                                contentDescription = null,
-                                tint = JcbGold,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(Modifier.width(5.dp))
-                            Text("À propos", style = MaterialTheme.typography.labelMedium)
-                        }
-                        Spacer(Modifier.width(6.dp))
+                        JcbNotificationBellButton(
+                            unreadCount = unreadNotifications,
+                            hasSystemPermission = hasNotificationPermission,
+                            tint = ext.onHeaderSurface,
+                            onClick = { showNotificationsDialog = true }
+                        )
                         if (isSignedIn) {
+                            Spacer(Modifier.width(2.dp))
                             IconButton(
-                                onClick = onOpenProfile,
-                                modifier = Modifier.testTag("home_notifications_button")
+                                onClick = onOpenAbout,
+                                modifier = Modifier.testTag("header_about_button")
                             ) {
-                                Box {
-                                    Icon(
-                                        Icons.Outlined.Notifications,
-                                        contentDescription = "Notifications",
-                                        tint = ext.onHeaderSurface
-                                    )
-                                    if (unreadNotifications > 0) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(10.dp)
-                                                .clip(CircleShape)
-                                                .background(JcbGold)
-                                                .align(Alignment.TopEnd)
-                                        )
-                                    }
-                                }
+                                Icon(
+                                    Icons.Outlined.Info,
+                                    contentDescription = "À propos de la JCB",
+                                    tint = JcbGold,
+                                    modifier = Modifier.size(22.dp)
+                                )
                             }
                         } else {
+                            Spacer(Modifier.width(6.dp))
                             Button(
                                 onClick = onJoinClick,
                                 colors = ButtonDefaults.buttonColors(
@@ -528,28 +508,7 @@ fun PublicHomeScreen(
                 }
             }
 
-            // --- POSITION 2 : NOTIFICATIONS & RAPPELS JCB (AU PREMIER SCROLL) ---
-            item {
-                JcbNotificationsSpotlightCard(
-                    unseenNews = unseenPublishedNews,
-                    memberNotifications = memberNotifications,
-                    readNotifIds = readNotifIds,
-                    hasSystemPermission = hasNotificationPermission,
-                    notificationsPaused = notificationsPaused,
-                    onRequestPermission = onRequestNotificationPermission,
-                    onTogglePaused = onToggleNotificationsPaused,
-                    onOpenNews = { news ->
-                        if (news.id.isNotBlank()) onMarkNewsSeen(news.id)
-                        selectedNewsForModal = news
-                    },
-                    onMarkNewsSeen = onMarkNewsSeen,
-                    onMarkAllSeen = onMarkAllNewsSeen,
-                    onMarkNotificationRead = onMarkNotificationRead,
-                    modifier = Modifier.padding(horizontal = 16.dp)
-                )
-            }
-
-            // --- POSITION 3 : COMMUNICATIONS & ANNONCES OFFICIELLES ---
+            // --- POSITION 2 : COMMUNICATIONS & ANNONCES OFFICIELLES (Notifications déplacées dans la cloche) ---
             item {
                 Column(
                     modifier = Modifier
@@ -894,6 +853,26 @@ fun PublicHomeScreen(
             imageDataUrl = news.imageDataUrl,
             isPinned = news.pinned,
             onDismiss = { selectedNewsForModal = null }
+        )
+    }
+
+    if (showNotificationsDialog) {
+        JcbNotificationsDialog(
+            unseenNews = unseenPublishedNews,
+            memberNotifications = memberNotifications,
+            readNotifIds = readNotifIds,
+            hasSystemPermission = hasNotificationPermission,
+            notificationsPaused = notificationsPaused,
+            onRequestPermission = onRequestNotificationPermission,
+            onTogglePaused = onToggleNotificationsPaused,
+            onOpenNews = { news ->
+                if (news.id.isNotBlank()) onMarkNewsSeen(news.id)
+                selectedNewsForModal = news
+            },
+            onMarkNewsSeen = onMarkNewsSeen,
+            onMarkAllSeen = onMarkAllNewsSeen,
+            onMarkNotificationRead = onMarkNotificationRead,
+            onDismiss = { showNotificationsDialog = false }
         )
     }
 }
